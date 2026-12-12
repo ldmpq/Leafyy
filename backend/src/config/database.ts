@@ -3,7 +3,6 @@ import postgres from 'postgres';
 import * as schema from '.././shared/schema';
 import { env } from './env';
 
-console.log('DATABASE_URL:', env.DATABASE_URL);
 
 // Khởi tạo connection pool
 const queryClient = postgres(env.DATABASE_URL, {
