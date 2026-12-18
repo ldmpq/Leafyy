@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { AuthService } from './auth.service';
+import { mapAuthError } from './auth.error';
 import { RegisterInput, LoginInput, RefreshTokenInput, UpdatePasswordInput } from './auth.validation';
 
 export class AuthController {
@@ -46,15 +47,9 @@ export class AuthController {
         message: 'Cấp lại token mới thành công!',
         data: result,
       });
-    } catch (error: any) {
-      if (
-        error.message && 
-        (error.message.startsWith('INVALID_REFRESH_TOKEN') || error.message.startsWith('USER_NOT_FOUND'))
-      ) {
-        res.status(401).json({ success: false, message: error.message.split(': ')[1] });
-        return;
-      }
-      throw error;
+    } catch (error: unknown) {
+      const { status, body } = mapAuthError(error);
+      res.status(status).json(body);
     }
   }
 

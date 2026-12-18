@@ -5,7 +5,8 @@ import { env } from '../../config/env';
 import { users, userStreaks } from '../../shared/schema';
 import { UserResponse } from '../../shared/types/user.type';
 import { hashPassword, comparePassword } from '../../shared/utils/bcrypt.utility';
-import { generateTokens, TokenPayload } from './auth.utility';
+import { classifyJwtError, generateTokens, TokenPayload } from './auth.utility';
+import { AuthError } from './auth.error';
 import { RegisterInput, LoginInput, UpdatePasswordInput } from './auth.validation';
 
 export class AuthService {
@@ -144,25 +145,29 @@ export class AuthService {
 
   // 3. CẤP LẠI ACCESS TOKEN (REFRESH TOKEN)
   static async refreshToken(oldRefreshToken: string): Promise<{ accessToken: string; refreshToken: string }> {
+    let decoded: TokenPayload;
     try {
-      const decoded = jwt.verify(oldRefreshToken, env.JWT_REFRESH_SECRET) as TokenPayload;
+      decoded = jwt.verify(oldRefreshToken, env.JWT_REFRESH_SECRET) as TokenPayload;
+    } catch (error: unknown) {
+      const status = classifyJwtError(oldRefreshToken, error);
+      throw new AuthError(status === 'internal_error' ? status : `refresh_${status}`);
+    }
 
-      const user = await db.query.users.findFirst({
+    let user;
+    try {
+      user = await db.query.users.findFirst({
         where: eq(users.id, decoded.userId),
       });
+    } catch {
+      throw new AuthError('internal_error');
+    }
 
-      if (!user) {
-        throw new Error('USER_NOT_FOUND: Tài khoản không còn tồn tại.');
-      }
+    if (!user) throw new AuthError('refresh_user_missing');
 
-      const newPayload: TokenPayload = {
-        userId: user.id,
-        email: user.email,
-      };
-
-      return generateTokens(newPayload);
-    } catch (error) {
-      throw new Error('INVALID_REFRESH_TOKEN: Refresh token không hợp lệ hoặc đã hết hạn.');
+    try {
+      return generateTokens({ userId: user.id, email: user.email });
+    } catch {
+      throw new AuthError('internal_error');
     }
   }
 
