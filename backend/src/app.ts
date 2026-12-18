@@ -1,4 +1,4 @@
-import express, { Application, Request, Response } from 'express';
+import express, { Application, NextFunction, Request, Response } from 'express';
 import cors from 'cors';
 import swaggerUi from 'swagger-ui-express';
 import { swaggerSpec } from './config/swagger';
@@ -26,6 +26,22 @@ app.use(cors({
   credentials: true,
 }));
 app.use(express.json());
+// Handle refresh JSON parse failures before the global logger can see the request body.
+app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+  if (
+    req.method === 'POST' && /^\/api\/auth\/refresh-token\/?$/i.test(req.path) &&
+    err instanceof SyntaxError && 'status' in err && err.status === 400 &&
+    'type' in err && err.type === 'entity.parse.failed'
+  ) {
+    res.status(400).json({
+      success: false,
+      code: 'VALIDATION_ERROR',
+      message: 'Dữ liệu đầu vào không hợp lệ',
+    });
+    return;
+  }
+  next(err);
+});
 app.use(express.urlencoded({ extended: true }));
 
 // Swagger UI Docs Endpoint

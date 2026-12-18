@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import type { RequestHandler } from 'express';
+import { AuthError, mapAuthError } from './auth.error';
 
 export const registerSchema = z.object({
   email: z.string().email({ message: 'Email không đúng định dạng' }),
@@ -18,6 +20,30 @@ export const loginSchema = z.object({
 export const refreshTokenSchema = z.object({
   refreshToken: z.string().min(1, { message: 'Refresh Token là bắt buộc' }),
 });
+
+export const validateRefreshToken: RequestHandler = (req, res, next) => {
+  const input: unknown = req.body;
+  if (refreshTokenSchema.safeParse(input).success) {
+    next();
+    return;
+  }
+
+  // Only an absent body or a missing/empty credential on an object is a 401.
+  if (input === undefined || (
+    typeof input === 'object' && input !== null && !Array.isArray(input) &&
+    (!('refreshToken' in input) || input.refreshToken === undefined || input.refreshToken === '')
+  )) {
+    const { status, body } = mapAuthError(new AuthError('refresh_invalid'));
+    res.status(status).json(body);
+    return;
+  }
+
+  res.status(400).json({
+    success: false,
+    code: 'VALIDATION_ERROR',
+    message: 'Dữ liệu đầu vào không hợp lệ',
+  });
+};
 
 export const updatePasswordSchema = z.object({
   currentPassword: z.string().min(1, { message: 'Vui lòng nhập mật khẩu hiện tại' }),

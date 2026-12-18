@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { AuthController } from './auth.controller';
 import { validate } from '../../shared/middlewares/validate.middleware';
 import { authenticateJwt } from '../../shared/middlewares/auth.middleware';
-import { registerSchema, loginSchema, refreshTokenSchema, updatePasswordSchema } from './auth.validation';
+import { registerSchema, loginSchema, validateRefreshToken, updatePasswordSchema } from './auth.validation';
 
 const router = Router();
 
@@ -94,13 +94,16 @@ router.post('/login', validate(loginSchema), AuthController.login);
  *             properties:
  *               refreshToken:
  *                 type: string
+ *                 minLength: 1
  *     responses:
  *       200:
  *         description: Cấp lại cặp token mới thành công.
+ *       400:
+ *         description: Sai cấu trúc body hoặc sai kiểu refreshToken (VALIDATION_ERROR).
  *       401:
- *         description: Refresh token hết hạn hoặc không hợp lệ.
+ *         description: Refresh token bị thiếu, rỗng, hết hạn hoặc không hợp lệ (REFRESH_TOKEN_INVALID).
  */
-router.post('/refresh-token', validate(refreshTokenSchema), AuthController.refreshToken);
+router.post('/refresh-token', validateRefreshToken, AuthController.refreshToken);
 
 /**
  * @swagger

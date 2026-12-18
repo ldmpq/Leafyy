@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
-import { verifyAccessToken, TokenPayload } from '../../modules/auth/auth.utility';
+import { verifyAccessTokenDetailed, TokenPayload } from '../../modules/auth/auth.utility';
+import { AuthError, mapAuthError } from '../../modules/auth/auth.error';
 
 declare global {
   namespace Express {
@@ -9,22 +10,33 @@ declare global {
   }
 }
 
+const verificationErrors = {
+  invalid: 'access_invalid',
+  not_active: 'access_not_active',
+  expired: 'access_expired',
+  internal_error: 'internal_error',
+} as const;
+
 export const authenticateJwt = (req: Request, res: Response, next: NextFunction): void => {
   const authHeader = req.headers.authorization;
 
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    res.status(401).json({ success: false, message: 'Truy cập bị từ chối: Thiếu Access Token' });
+    const { status, body } = mapAuthError(new AuthError('access_missing'));
+    res.status(status).json(body);
     return;
   }
 
   const token = authHeader.split(' ')[1];
-  const decoded = verifyAccessToken(token);
+  const result = verifyAccessTokenDetailed(token);
 
-  if (!decoded) {
-    res.status(401).json({ success: false, message: 'Token không hợp lệ hoặc đã hết hạn' });
+  // Preserve the legacy rejection of falsy payloads without adding claim validation.
+  if (result.status !== 'valid' || !result.payload) {
+    const kind = result.status === 'valid' ? 'access_invalid' : verificationErrors[result.status];
+    const { status, body } = mapAuthError(new AuthError(kind));
+    res.status(status).json(body);
     return;
   }
 
-  req.user = decoded;
+  req.user = result.payload as TokenPayload;
   next();
 };
