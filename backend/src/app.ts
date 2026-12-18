@@ -75,12 +75,57 @@ app.use('/api/quizzes', quizRoutes);
 app.use('/api/favorites', favoriteRoutes);
 
 // Global error handling middleware
-app.use((err: any, req: Request, res: Response, next: any) => {
-  console.error('🔥 Global Error:', err);
-  res.status(err.status || 500).json({
-    success: false,
-    message: err.message || 'Lỗi máy chủ nội bộ (Internal Server Error)',
-  });
+const validationError = {
+  status: 400, code: 'VALIDATION_ERROR', message: 'Dữ liệu đầu vào không hợp lệ',
+};
+const internalError = {
+  status: 500, code: 'INTERNAL_SERVER_ERROR', message: 'Đã xảy ra lỗi hệ thống.',
+};
+
+function publicError(err: unknown, req: Request) {
+  if (!(err instanceof Error) || !('status' in err)) return internalError;
+
+  // Express router rejects malformed percent-encoded path parameters.
+  if (err instanceof URIError && err.status === 400) return validationError;
+
+  // body-parser and static file errors carry matching HTTP metadata.
+  if (!('statusCode' in err) || err.statusCode !== err.status ||
+      !('expose' in err) || err.expose !== true) return internalError;
+
+  if (err.status === 412 || err.status === 416) {
+    if (!/^\/api-docs\//i.test(req.path)) return internalError;
+    return err.status === 412
+      ? { status: 412, code: undefined, message: 'Điều kiện yêu cầu không được đáp ứng.' }
+      : { status: 416, code: undefined, message: 'Phạm vi yêu cầu không hợp lệ.' };
+  }
+
+  const type = 'type' in err ? err.type : undefined;
+  if (err.status === 400 && (
+    type === 'entity.parse.failed' || type === 'querystring.parse.rangeError' ||
+    type === 'request.aborted' || type === 'request.size.invalid' ||
+    ('code' in err && (err.code === 'Z_DATA_ERROR' || err.code === 'Z_BUF_ERROR'))
+  )) return validationError;
+
+  if (err.status === 413 && (type === 'entity.too.large' || type === 'parameters.too.many')) {
+    return { status: 413, code: 'PAYLOAD_TOO_LARGE', message: 'Dữ liệu gửi lên quá lớn.' };
+  }
+  if (err.status === 415 && (type === 'encoding.unsupported' || type === 'charset.unsupported')) {
+    return { status: 415, code: 'UNSUPPORTED_MEDIA_TYPE', message: 'Định dạng dữ liệu không được hỗ trợ.' };
+  }
+  return internalError;
+}
+
+app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+  const { status, code, message } = publicError(err, req);
+  const category = code ?? 'STATIC_REQUEST_ERROR';
+  console.error({ event: 'request_error', status, category });
+
+  if (res.headersSent) {
+    // Express finalhandler can log the forwarded error before closing the socket.
+    next(category);
+    return;
+  }
+  res.status(status).json({ success: false, code, message });
 });
 
 export default app;
