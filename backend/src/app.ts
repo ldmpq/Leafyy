@@ -21,6 +21,10 @@ import favoriteRoutes from './modules/favorite/favorite.route';
 
 const app: Application = express();
 
+const validationError = {
+  status: 400, code: 'VALIDATION_ERROR', message: 'Dữ liệu đầu vào không hợp lệ',
+};
+
 app.use(cors({
   origin: 'http://localhost:5173',
   credentials: true,
@@ -33,10 +37,10 @@ app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
     err instanceof SyntaxError && 'status' in err && err.status === 400 &&
     'type' in err && err.type === 'entity.parse.failed'
   ) {
-    res.status(400).json({
+    res.status(validationError.status).json({
       success: false,
-      code: 'VALIDATION_ERROR',
-      message: 'Dữ liệu đầu vào không hợp lệ',
+      code: validationError.code,
+      message: validationError.message,
     });
     return;
   }
@@ -75,9 +79,6 @@ app.use('/api/quizzes', quizRoutes);
 app.use('/api/favorites', favoriteRoutes);
 
 // Global error handling middleware
-const validationError = {
-  status: 400, code: 'VALIDATION_ERROR', message: 'Dữ liệu đầu vào không hợp lệ',
-};
 const internalError = {
   status: 500, code: 'INTERNAL_SERVER_ERROR', message: 'Đã xảy ra lỗi hệ thống.',
 };
