@@ -49,13 +49,6 @@ export default function Review() {
     restartSession();
   };
 
-  const card = session?.cards?.[currentIndex];
-  if (!card) return <div>Lỗi hiển thị thẻ</div>;
-
-  const totalCards = session?.cards?.length || 1;
-  const currentCardNumber = currentIndex + 1;
-  const displayMeaning = card.meanings?.[0]?.meaning || card.meaning || 'Đang cập nhật nghĩa...';
-
   if (!deckId) {
     return <ReviewDeckSelector />;
   }
@@ -74,10 +67,21 @@ export default function Review() {
     );
   }
 
-  if (isFinished) {
+  if (isFinished && (!session || session.cards?.length === 0)) {
+    return (
+      <div className="flex flex-col items-center py-32 px-4 text-center">
+        <h2 className="text-3xl font-bold text-main mb-4">Bộ thẻ này đang trống</h2>
+        <button onClick={() => navigate('/review')} className="bg-line/50 hover:bg-line text-main px-8 py-3.5 rounded-xl font-bold transition-colors">
+          Chọn bộ thẻ khác
+        </button>
+      </div>
+    );
+  }
+
+  if (isFinished && session?.cards?.length) {
     return (
       <StudyComplete 
-        totalWords={session?.cards?.length || 0}
+        totalWords={session.cards.length}
         correctWords={reviewStats.correct}
         dueNext={reviewStats.dueNext}
         elapsedTime={elapsedTime}
@@ -85,6 +89,13 @@ export default function Review() {
       />
     );
   }
+
+  const card = session?.cards?.[currentIndex];
+  if (!session || !card) return <div>Lỗi hiển thị thẻ</div>;
+
+  const totalCards = session.cards.length;
+  const currentCardNumber = currentIndex + 1;
+  const displayMeaning = card.meanings?.[0]?.meaning || card.meaning || 'Đang cập nhật nghĩa...';
 
   return (
     <div className="relative w-full min-h-[85vh] bg-app text-main flex flex-col items-center py-10 px-4 font-sans animate-fade-in overflow-hidden transition-colors">

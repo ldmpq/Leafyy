@@ -3,7 +3,11 @@ import axiosClient from '../../../shared/lib/axiosClient';
 import type { Vocabulary } from '../../../shared/types/vocabulary.types';
 
 export const useReviewSession = (deckId: string | undefined) => {
-  const [session, setSession] = useState<{ sessionId: number; cards: Vocabulary[] } | null>(null);
+  const [sessionDeckId, setSessionDeckId] = useState(deckId);
+  const [loadedSession, setSession] = useState<{ sessionId: number; cards: Vocabulary[] } | null>(null);
+  const changingDeck = sessionDeckId !== deckId;
+  const session = changingDeck ? null : loadedSession;
+  const generation = useRef<symbol | null>(null);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isFlipped, setIsFlipped] = useState(false);
   const [isFinished, setIsFinished] = useState(false);
@@ -15,28 +19,41 @@ export const useReviewSession = (deckId: string | undefined) => {
 
   // 1. HÀM KHỞI TẠO TÍCH HỢP FALLBACK
   const startStudy = useCallback(async () => {
-    if (!deckId) {
-      setIsLoading(false);
-      return;
-    }
-    
-    setIsLoading(true);
+    const request = Symbol();
+    generation.current = request;
+    setSessionDeckId(deckId);
+    setSession(null);
+    setIsLoading(Boolean(deckId));
     setIsFinished(false);
     setCurrentIndex(0);
     setIsFlipped(false);
     setIsPaused(false);
     setError(null);
+    if (!deckId) return;
 
     try {
       const response = await axiosClient.get(`/srs/decks/${deckId}/study`);
+      if (request !== generation.current) return;
 
-      if (response.data.success && response.data.data?.cards?.length > 0) {
-        setSession(response.data.data);
+      const study = response.data?.data;
+      if (!response.data?.success || !Array.isArray(study?.cards)) {
+        setError('Dữ liệu phiên học không hợp lệ.');
+        return;
+      }
+
+      if (study.cards.length > 0) {
+        setSession(study);
         logsRef.current = [];
       } else {
 
         const fallbackResponse = await axiosClient.get(`/library/decks/${deckId}`);
-        const fallbackWords = fallbackResponse.data.data?.words || fallbackResponse.data.data || [];
+        if (request !== generation.current) return;
+        const deck = fallbackResponse.data?.data;
+        const fallbackWords = Array.isArray(deck) ? deck : deck?.words;
+        if (!Array.isArray(fallbackWords)) {
+          setError('Dữ liệu bộ thẻ không hợp lệ.');
+          return;
+        }
         
         if (fallbackWords.length > 0) {
           setSession({
@@ -49,14 +66,16 @@ export const useReviewSession = (deckId: string | undefined) => {
         }
       }
     } catch (err: any) {
+      if (request !== generation.current) return;
       setError(err.response?.data?.message || 'Có lỗi xảy ra khi kết nối API.');
     } finally {
-      setIsLoading(false);
+      if (request === generation.current) setIsLoading(false);
     }
   }, [deckId]);
 
   useEffect(() => {
     startStudy();
+    return () => { generation.current = null; };
   }, [startStudy]);
 
   // 2. XỬ LÝ ĐÁNH GIÁ THẺ
@@ -64,6 +83,9 @@ export const useReviewSession = (deckId: string | undefined) => {
     if (!session || isFinished || isPaused) return;
     
     const currentCard = session.cards[currentIndex];
+    if (!currentCard) return;
+    const ratedGeneration = generation.current;
+    const sessionLogs = logsRef.current;
     const isCorrect = quality >= 3;
 
     try {
@@ -72,7 +94,7 @@ export const useReviewSession = (deckId: string | undefined) => {
       }
     } catch (error) {}
 
-    logsRef.current.push({ 
+    sessionLogs.push({
       vocabularyId: currentCard.id, 
       isCorrect, 
       responseQuality: quality, 
@@ -83,16 +105,17 @@ export const useReviewSession = (deckId: string | undefined) => {
 
     setTimeout(async () => {
       if (currentIndex < session.cards.length - 1) {
-        setCurrentIndex(prev => prev + 1);
+        if (ratedGeneration === generation.current) setCurrentIndex(prev => prev + 1);
       } else {
-        setIsFinished(true);
+        // Persist the rated session even if the user has since switched decks.
+        if (ratedGeneration === generation.current) setIsFinished(true);
         try {
           if (session.sessionId !== -1) {
-            const correctWords = logsRef.current.filter(l => l.isCorrect).length;
+            const correctWords = sessionLogs.filter(l => l.isCorrect).length;
             await axiosClient.post(`/srs/sessions/${session.sessionId}/end`, {
               totalWords: session.cards.length,
               correctWords,
-              logs: logsRef.current
+              logs: sessionLogs
             });
           }
         } catch (err) {
@@ -131,6 +154,7 @@ export const useReviewSession = (deckId: string | undefined) => {
 
   const restartSessionLocal = useCallback(() => {
     if (session && session.cards && session.cards.length > 0) {
+      generation.current = Symbol();
       setIsFinished(false);
       setCurrentIndex(0);
       setIsFlipped(false);
@@ -144,7 +168,9 @@ export const useReviewSession = (deckId: string | undefined) => {
 
   return { 
     session, currentIndex, isFlipped, setIsFlipped, 
-    isFinished, isLoading, error, handleRate,
+    isFinished: !changingDeck && isFinished,
+    isLoading: changingDeck || isLoading,
+    error: changingDeck ? null : error, handleRate,
     restartSession: restartSessionLocal, 
     isPaused, setIsPaused 
   };
