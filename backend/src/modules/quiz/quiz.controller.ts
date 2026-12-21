@@ -1,7 +1,9 @@
 import { Request, Response } from 'express';
 import { db } from '../../config/database';
-import { quizzes, quizQuestions, quizAttempts, quizAnswers, vocabularies, vocabularyTopics, topics, users, userStreaks } from '../../shared/schema';
+import { quizzes, quizQuestions, quizAttempts, quizAnswers, vocabularies, vocabularyTopics, topics, userStreaks } from '../../shared/schema';
 import { eq, inArray, count } from 'drizzle-orm';
+import { AuthError, mapAuthError } from '../auth/auth.error';
+import { quizSubmission, quizUserId } from './quiz.validation';
 
 export const getRecommendedQuizzes = async (req: Request, res: Response): Promise<void> => {
   try {
@@ -77,26 +79,20 @@ export const getQuizQuestions = async (req: Request, res: Response): Promise<voi
 
 export const submitQuizResult = async (req: Request, res: Response): Promise<void> => {
   try {
-    const quizId = Number(req.params.quizId);
-    let userId = (req as any).user?.id;
-
-    if (!userId) {
-      const [firstUser] = await db.select({ id: users.id }).from(users).limit(1);
-      if (firstUser) {
-        userId = firstUser.id;
-      } else {
-        res.status(401).json({ success: false, message: 'Lỗi: DB của bạn chưa có user nào để test.' });
-        return;
-      }
+    const identity = quizUserId.safeParse(req.user?.userId);
+    if (!identity.success) {
+      const { status, body } = mapAuthError(new AuthError('access_invalid'));
+      res.status(status).json(body);
+      return;
     }
-    
-    // answers format: { 101: "To understand", 102: "Tomorrow" }
-    const { answers, timeSpent } = req.body;
+    const userId = identity.data;
 
-    if (!answers || typeof answers !== 'object') {
+    const input = quizSubmission.safeParse({ quizId: req.params.quizId, body: req.body });
+    if (!input.success) {
       res.status(400).json({ success: false, message: 'Dữ liệu câu trả lời không hợp lệ' });
       return;
     }
+    const { quizId, body: { answers, timeSpent } } = input.data;
 
     const dbQuestions = await db
       .select({
@@ -109,6 +105,12 @@ export const submitQuizResult = async (req: Request, res: Response): Promise<voi
 
     if (dbQuestions.length === 0) {
       res.status(404).json({ success: false, message: 'Bài Quiz không tồn tại hoặc không có câu hỏi' });
+      return;
+    }
+
+    const questionIds = new Set(dbQuestions.map(q => q.questionId));
+    if (Object.keys(answers).some(id => !questionIds.has(Number(id)))) {
+      res.status(400).json({ success: false, message: 'Dữ liệu câu trả lời không hợp lệ' });
       return;
     }
 
@@ -138,17 +140,10 @@ export const submitQuizResult = async (req: Request, res: Response): Promise<voi
     const topicStats: Record<string, { total: number; correct: number }> = {};
 
     const answersToInsert: {
-      attemptId: number;
       questionId: number;
       userAnswer: string | null;
       isCorrect: boolean;
     }[] = [];
-
-    const [attempt] = await db.insert(quizAttempts).values({
-      userId,
-      quizId,
-      score: '0.00',
-    }).returning({ id: quizAttempts.id });
 
     for (const q of dbQuestions) {
       const userAnswer = answers[q.questionId] || null;
@@ -157,7 +152,6 @@ export const submitQuizResult = async (req: Request, res: Response): Promise<voi
       if (isCorrect) correctCount++;
 
       answersToInsert.push({
-        attemptId: attempt.id,
         questionId: q.questionId,
         userAnswer,
         isCorrect,
@@ -172,13 +166,6 @@ export const submitQuizResult = async (req: Request, res: Response): Promise<voi
     }
 
     const finalScore = (correctCount / totalQuestions) * 100;
-    await db.update(quizAttempts)
-      .set({ score: finalScore.toFixed(2) })
-      .where(eq(quizAttempts.id, attempt.id));
-
-    if (answersToInsert.length > 0) {
-      await db.insert(quizAnswers).values(answersToInsert);
-    }
 
     // Ngưỡng 80% chính xác để xếp vào "strong", dưới đó xếp vào "cần ôn lại"
     const strongTopics: { name: string; accuracy: number }[] = [];
@@ -198,6 +185,21 @@ export const submitQuizResult = async (req: Request, res: Response): Promise<voi
       .from(userStreaks)
       .where(eq(userStreaks.userId, userId));
 
+    await db.transaction(async tx => {
+      const [attempt] = await tx.insert(quizAttempts).values({
+        userId,
+        quizId,
+        score: '0.00',
+      }).returning({ id: quizAttempts.id });
+
+      await tx.update(quizAttempts)
+        .set({ score: finalScore.toFixed(2) })
+        .where(eq(quizAttempts.id, attempt.id));
+      await tx.insert(quizAnswers).values(
+        answersToInsert.map(answer => ({ ...answer, attemptId: attempt.id }))
+      );
+    });
+
     res.status(200).json({
       success: true,
       data: {
@@ -211,8 +213,7 @@ export const submitQuizResult = async (req: Request, res: Response): Promise<voi
       }
     });
 
-  } catch (error) {
-    console.error('Error submitting quiz result:', error);
+  } catch {
     res.status(500).json({ success: false, message: 'Lỗi server khi nộp bài và chấm điểm' });
   }
 };

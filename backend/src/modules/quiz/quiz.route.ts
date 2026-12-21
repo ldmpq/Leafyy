@@ -6,6 +6,6 @@ const router = Router();
 
 router.get('/recommended', getRecommendedQuizzes);
 router.get('/:quizId/questions', getQuizQuestions);
-router.post('/:quizId/submit', submitQuizResult);
+router.post('/:quizId/submit', authenticateJwt, submitQuizResult);
 
 export default router; 
