@@ -4,11 +4,21 @@ import { eq, and } from 'drizzle-orm';
 
 export class FavoriteService {
   static async toggleFavorite(userId: string, vocabularyId: number) {
+    // The existing controller serializes error.message. Keep database details private.
+    try {
+      return await this.togglePersonalItem(userId, vocabularyId);
+    } catch {
+      throw new Error('Không thể cập nhật danh sách yêu thích.');
+    }
+  }
+
+  private static async togglePersonalItem(userId: string, vocabularyId: number) {
     // 1. Tìm bộ thẻ Yêu thích
     const favDecks = await db.select()
       .from(decks)
       .where(and(
         eq(decks.ownerId, userId),
+        eq(decks.isSystem, false),
         eq(decks.name, '❤️ Từ vựng Yêu thích')
       ))
       .limit(1);
@@ -57,6 +67,7 @@ export class FavoriteService {
       .from(decks)
       .where(and(
         eq(decks.ownerId, userId),
+        eq(decks.isSystem, false),
         eq(decks.name, '❤️ Từ vựng Yêu thích')
       ))
       .limit(1);

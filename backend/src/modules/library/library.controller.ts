@@ -1,16 +1,21 @@
+import { AuthError, mapAuthError } from '../auth/auth.error';
+import { deckUserId, resourceParam } from '../deck/deck.validation';
 import { Request, Response } from 'express';
-import { eq, sql, or, and } from 'drizzle-orm';
+import { eq, sql, and } from 'drizzle-orm';
 import { db } from '../../config/database';
 import { decks, deckItems, userVocabularyProgress } from '../../shared/schema';
 
+import { visibleDecks } from '../deck/deck.service';
+
 export const getLibraryDecks = async (req: Request, res: Response): Promise<void> => {
   try {
-    const userId = (req as any).user?.userId;
-
-    if (!userId) {
-      res.status(401).json({ success: false, message: 'Unauthorized access' });
+    const identity = deckUserId.safeParse(req.user?.userId);
+    if (!identity.success) {
+      const { status, body } = mapAuthError(new AuthError('access_invalid'));
+      res.status(status).json(body);
       return;
     }
+    const userId = identity.data;
 
     const allDecks = await db
       .select({
@@ -29,12 +34,7 @@ export const getLibraryDecks = async (req: Request, res: Response): Promise<void
           eq(userVocabularyProgress.userId, userId)
         )
       )
-      .where(
-        or(
-          eq(decks.isSystem, true),
-          eq(decks.ownerId, userId)
-        )
-      )
+      .where(visibleDecks(userId))
       .groupBy(decks.id);
 
     const formattedDecks = allDecks.map(deck => {
@@ -55,8 +55,7 @@ export const getLibraryDecks = async (req: Request, res: Response): Promise<void
       success: true,
       data: formattedDecks,
     });
-  } catch (error: any) {
-    console.error('🔥 Lỗi getLibraryDecks:', error);
+  } catch {
     res.status(500).json({
       success: false,
       message: 'Không thể tải dữ liệu thư viện từ Database',
@@ -66,10 +65,16 @@ export const getLibraryDecks = async (req: Request, res: Response): Promise<void
 
 export const getDeckDetails = async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   try {
-    const deckId = parseInt(req.params.id);
-    const userId = (req as any).user?.userId;
+    const deckId = resourceParam.safeParse(req.params.id);
+    const identity = deckUserId.safeParse(req.user?.userId);
+    if (!identity.success) {
+      const { status, body } = mapAuthError(new AuthError('access_invalid'));
+      res.status(status).json(body);
+      return;
+    }
+    const userId = identity.data;
 
-    if (isNaN(deckId)) {
+    if (!deckId.success) {
       res.status(400).json({ success: false, message: 'ID bộ thẻ không hợp lệ' });
       return;
     }
@@ -90,7 +95,7 @@ export const getDeckDetails = async (req: Request<{ id: string }>, res: Response
         eq(userVocabularyProgress.userId, userId)
       )
     )
-    .where(eq(decks.id, deckId))
+    .where(and(visibleDecks(userId), eq(decks.id, deckId.data)))
     .groupBy(decks.id);
     
     if (!deckInfo || !deckInfo.deck) {
@@ -115,7 +120,7 @@ export const getDeckDetails = async (req: Request<{ id: string }>, res: Response
 
     // 2. Dùng Relational Query để tự động lấy từ vựng và 1 nghĩa đầu tiên
     const deckItemsData = await db.query.deckItems.findMany({
-      where: eq(deckItems.deckId, deckId),
+      where: eq(deckItems.deckId, deckId.data),
       orderBy: (items, { asc }) => [asc(items.displayOrder)], 
       with: {
         vocabulary: {
@@ -144,8 +149,7 @@ export const getDeckDetails = async (req: Request<{ id: string }>, res: Response
         words: formattedWords
       }
     });
-  } catch (error) {
-    console.error('🔥 Lỗi getDeckDetails:', error);
+  } catch {
     res.status(500).json({ success: false, message: 'Lỗi server khi tải chi tiết bộ thẻ' });
   }
 };
