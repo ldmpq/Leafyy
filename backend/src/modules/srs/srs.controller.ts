@@ -1,11 +1,21 @@
+import { AuthError, mapAuthError } from '../auth/auth.error';
+import { deckUserId, resourceParam, resourceId } from '../deck/deck.validation';
 import { Request, Response } from 'express';
 import { SrsService } from './srs.service';
 import { EndSessionInput, SubmitReviewInput } from './srs.validation';
 
+import { DeckAccessError } from '../deck/deck.service';
+
 export class SrsController {
   static async submitReview(req: Request<{}, {}, SubmitReviewInput>, res: Response): Promise<void> {
     try {
-      const userId = req.user!.userId;
+      const identity = deckUserId.safeParse(req.user?.userId);
+      if (!identity.success) {
+        const { status, body } = mapAuthError(new AuthError('access_invalid'));
+        res.status(status).json(body);
+        return;
+      }
+      const userId = identity.data;
       const { vocabularyId, quality } = req.body;
       const result = await SrsService.submitReview(userId, vocabularyId, quality);
       res.status(200).json({ success: true, ...result });
@@ -16,15 +26,20 @@ export class SrsController {
 
   static async startSession(req: Request<{ deckId: string }>, res: Response): Promise<void> {
     try {
-      const userId = req.user!.userId;
-      const deckId = Number(req.params.deckId);
-      
-      if (isNaN(deckId)) {
+      const identity = deckUserId.safeParse(req.user?.userId);
+      if (!identity.success) {
+        const { status, body } = mapAuthError(new AuthError('access_invalid'));
+        res.status(status).json(body);
+        return;
+      }
+      const userId = identity.data;
+      const deckId = resourceParam.safeParse(req.params.deckId);
+      if (!deckId.success) {
         res.status(400).json({ success: false, message: 'ID bộ thẻ không hợp lệ' });
         return;
       }
 
-      const result = await SrsService.startStudySession(userId, deckId);
+      const result = await SrsService.startStudySession(userId, deckId.data);
       
       res.status(200).json({
         success: true,
@@ -33,29 +48,46 @@ export class SrsController {
           : 'Sẵn sàng! Phiên học đã được bắt đầu.',
         data: result,
       });
-    } catch (error: any) {
+    } catch (error) {
+      if (error instanceof DeckAccessError) {
+        res.status(error.status).json({ success: false, message: error.message });
+        return;
+      }
       throw error;
     }
   }
 
   static async endSession(req: Request<{ sessionId: string }, {}, EndSessionInput>, res: Response): Promise<void> {
     try {
-      const userId = req.user!.userId;
-      const sessionId = Number(req.params.sessionId);
-
-      if (isNaN(sessionId)) {
+      const identity = deckUserId.safeParse(req.user?.userId);
+      if (!identity.success) {
+        const { status, body } = mapAuthError(new AuthError('access_invalid'));
+        res.status(status).json(body);
+        return;
+      }
+      const userId = identity.data;
+      const sessionId = resourceParam.safeParse(req.params.sessionId);
+      if (!sessionId.success) {
         res.status(400).json({ success: false, message: 'ID phiên học không hợp lệ' });
         return;
       }
 
-      const result = await SrsService.endStudySession(userId, sessionId, req.body);
+      if (req.body.logs?.some(log => !resourceId.safeParse(log.vocabularyId).success)) {
+        res.status(400).json({ success: false, message: 'ID từ vựng không hợp lệ' });
+        return;
+      }
+      const result = await SrsService.endStudySession(userId, sessionId.data, req.body);
       
       res.status(200).json({
         success: true,
         ...result,
       });
     } catch (error: any) {
-      if (error.message?.startsWith('SESSION_NOT_FOUND') || error.message?.startsWith('SESSION_ENDED')) {
+      if (error instanceof Error && error.message === 'SESSION_NOT_FOUND: Không tìm thấy phiên học này.') {
+        res.status(404).json({ success: false, message: 'Không tìm thấy phiên học này.' });
+        return;
+      }
+      if (error.message?.startsWith('SESSION_ENDED')) {
         res.status(400).json({ success: false, message: error.message.split(': ')[1] });
         return;
       }

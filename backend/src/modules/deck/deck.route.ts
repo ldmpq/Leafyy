@@ -1,10 +1,20 @@
-import { Router } from 'express';
+import { Router, type RequestHandler } from 'express';
+import { AuthError, mapAuthError } from '../auth/auth.error';
 import { DeckController } from './deck.controller';
 import { validate } from '../../shared/middlewares/validate.middleware';
 import { authenticateJwt } from '../../shared/middlewares/auth.middleware';
-import { getDecksSchema, createDeckSchema, addItemsSchema } from './deck.validation';
+import { deckUserId, deckParams, getDecksSchema, createDeckSchema, updateDeckSchema, addItemsSchema } from './deck.validation';
 
 const router = Router();
+
+const requireIdentity: RequestHandler = (req, res, next) => {
+  if (!deckUserId.safeParse(req.user?.userId).success) {
+    const { status, body } = mapAuthError(new AuthError('access_invalid'));
+    res.status(status).json(body);
+    return;
+  }
+  next();
+};
 
 /**
  * @swagger
@@ -19,6 +29,8 @@ const router = Router();
  *   get:
  *     summary: Lấy danh sách bộ thẻ (Lọc theo HSK hoặc từ khóa)
  *     tags: [Decks]
+ *     security:
+ *       - bearerAuth: []
  *     parameters:
  *       - in: query
  *         name: page
@@ -51,7 +63,7 @@ const router = Router();
  *       200:
  *         description: Lấy danh sách thành công.
  */
-router.get('/', validate(getDecksSchema), DeckController.getAll);
+router.get('/', authenticateJwt, requireIdentity, validate(getDecksSchema), DeckController.getAll);
 
 /**
  * @swagger
@@ -59,6 +71,8 @@ router.get('/', validate(getDecksSchema), DeckController.getAll);
  *   get:
  *     summary: Lấy chi tiết bộ thẻ và toàn bộ danh sách từ vựng bên trong
  *     tags: [Decks]
+ *     security:
+ *       - bearerAuth: []
  *     parameters:
  *       - in: path
  *         name: id
@@ -72,7 +86,7 @@ router.get('/', validate(getDecksSchema), DeckController.getAll);
  *       404:
  *         description: Không tìm thấy bộ thẻ.
  */
-router.get('/:id', DeckController.getById);
+router.get('/:id', authenticateJwt, requireIdentity, validate(deckParams), DeckController.getById);
 
 /**
  * @swagger
@@ -106,7 +120,7 @@ router.get('/:id', DeckController.getById);
  *       401:
  *         description: Thiếu Access Token.
  */
-router.post('/', authenticateJwt, validate(createDeckSchema), DeckController.create);
+router.post('/', authenticateJwt, requireIdentity, validate(createDeckSchema), DeckController.create);
 
 /**
  * @swagger
@@ -143,7 +157,7 @@ router.post('/', authenticateJwt, validate(createDeckSchema), DeckController.cre
  *       404:
  *         description: Không tìm thấy bộ thẻ.
  */
-router.post('/:id/items', authenticateJwt, validate(addItemsSchema), DeckController.addItems);
+router.post('/:id/items', authenticateJwt, requireIdentity, validate(deckParams), validate(addItemsSchema), DeckController.addItems);
 
 /**
  * @swagger
@@ -154,7 +168,7 @@ router.post('/:id/items', authenticateJwt, validate(addItemsSchema), DeckControl
  *     security:
  *       - bearerAuth: []
  */
-router.delete('/:id/items/:vocabId', authenticateJwt, DeckController.removeItem);
+router.delete('/:id/items/:vocabId', authenticateJwt, requireIdentity, validate(deckParams), DeckController.removeItem);
 
 /**
  * @swagger
@@ -177,9 +191,9 @@ router.delete('/:id/items/:vocabId', authenticateJwt, DeckController.removeItem)
  *       401:
  *         description: Thiếu Access Token.
  */
-router.post('/:id/start', authenticateJwt, DeckController.startStudy);
+router.post('/:id/start', authenticateJwt, requireIdentity, validate(deckParams), DeckController.startStudy);
 
-router.put('/:id', authenticateJwt, DeckController.updateDeck);
-router.delete('/:id', authenticateJwt, DeckController.deleteDeck);
+router.put('/:id', authenticateJwt, requireIdentity, validate(deckParams), validate(updateDeckSchema), DeckController.updateDeck);
+router.delete('/:id', authenticateJwt, requireIdentity, validate(deckParams), DeckController.deleteDeck);
 
 export default router;

@@ -3,11 +3,41 @@ import { db } from '../../config/database';
 import { decks, deckItems, userDecks, vocabularies } from '../../shared/schema';
 import { GetDecksQuery, CreateDeckInput, AddItemsInput } from './deck.validation';
 
+export class DeckAccessError extends Error {
+  constructor(readonly status: 403 | 404) {
+    super(status === 404 ? 'Bộ thẻ không tồn tại.' : 'Không có quyền chỉnh sửa bộ thẻ này.');
+  }
+}
+
+export function visibleDecks(userId: string) {
+  return or(eq(decks.ownerId, userId), eq(decks.isPublic, true), eq(decks.isSystem, true));
+}
+
+function ownedDeck(deckId: number, userId: string) {
+  return and(eq(decks.id, deckId), eq(decks.ownerId, userId), eq(decks.isSystem, false));
+}
+
+type DeckAccess = Pick<typeof decks.$inferSelect, 'ownerId' | 'isSystem' | 'isPublic'>;
+
+function checkAccess(deck: DeckAccess | undefined, userId: string, write = false): asserts deck is DeckAccess {
+  if (!deck || (deck.ownerId !== userId && !deck.isPublic && !deck.isSystem)) {
+    throw new DeckAccessError(404);
+  }
+  if (write && (deck.ownerId !== userId || deck.isSystem !== false)) {
+    throw new DeckAccessError(403);
+  }
+}
+
 export class DeckService {
+  static async requireAccess(deckId: number, userId: string, write = false) {
+    const deck = await db.query.decks.findFirst({ where: eq(decks.id, deckId) });
+    checkAccess(deck, userId, write);
+  }
+
   /**
    * 1. LẤY DANH SÁCH BỘ THẺ
    */
-  static async getDecks(params: GetDecksQuery, currentUserId?: string) {
+  static async getDecks(params: GetDecksQuery, currentUserId: string) {
     const { page = 1, limit = 20, hskLevel, isSystem, keyword } = params;
     const offset = (page - 1) * limit;
 
@@ -16,15 +46,8 @@ export class DeckService {
     if (isSystem !== undefined) conditions.push(eq(decks.isSystem, isSystem));
     if (keyword) conditions.push(ilike(decks.name, `%${keyword}%`));
 
-    if (isSystem !== undefined && currentUserId) {
-      conditions.push(or(eq(decks.isSystem, isSystem), eq(decks.ownerId, currentUserId)));
-    } else if (isSystem !== undefined) {
-      conditions.push(eq(decks.isSystem, isSystem));
-    } else if (currentUserId) {
-      conditions.push(eq(decks.ownerId, currentUserId));
-    }
-
-    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+    conditions.push(visibleDecks(currentUserId));
+    const whereClause = and(...conditions);
 
     const data = await db.query.decks.findMany({
       where: whereClause,
@@ -65,7 +88,7 @@ export class DeckService {
   /**
    * 2. LẤY CHI TIẾT BỘ THẺ + TỪ VỰNG BÊN TRONG
    */
-  static async getDeckById(deckId: number) {
+  static async getDeckById(deckId: number, userId: string) {
     const deck = await db.query.decks.findFirst({
       where: eq(decks.id, deckId),
       with: {
@@ -87,7 +110,7 @@ export class DeckService {
       },
     });
 
-    if (!deck) throw new Error('DECK_NOT_FOUND: Bộ thẻ không tồn tại.');
+    checkAccess(deck, userId);
 
     const wordList = deck.items.map((item) => ({
       id: item.vocabulary.id,
@@ -113,6 +136,7 @@ export class DeckService {
       .insert(decks)
       .values({
         ...input,
+        isSystem: false,
         ownerId: userId,
       })
       .returning();
@@ -123,11 +147,10 @@ export class DeckService {
   /**
    * 4. THÊM TỪ VỰNG VÀO BỘ THẺ
    */
-  static async addItemsToDeck(deckId: number, input: AddItemsInput) {
+  static async addItemsToDeck(deckId: number, input: AddItemsInput, userId: string) {
     const { vocabularyIds } = input;
 
-    const deck = await db.query.decks.findFirst({ where: eq(decks.id, deckId) });
-    if (!deck) throw new Error('DECK_NOT_FOUND: Bộ thẻ không tồn tại.');
+    await this.requireAccess(deckId, userId, true);
 
     // Tạo mảng data để Bulk Insert
     const insertData = vocabularyIds.map(vocabId => ({
@@ -140,7 +163,7 @@ export class DeckService {
       .values(insertData)
       .onConflictDoNothing();
 
-    return this.getDeckById(deckId);
+    return this.getDeckById(deckId, userId);
   }
 
   /**
@@ -148,9 +171,7 @@ export class DeckService {
    */
   static async removeItemFromDeck(deckId: number, vocabularyId: number, userId: string) {
     // Kiểm tra bộ thẻ có tồn tại và user có quyền không
-    const deck = await db.query.decks.findFirst({ where: eq(decks.id, deckId) });
-    if (!deck) throw new Error('DECK_NOT_FOUND: Bộ thẻ không tồn tại.');
-    if (deck.ownerId !== userId) throw new Error('FORBIDDEN: Không có quyền chỉnh sửa bộ thẻ này.');
+    await this.requireAccess(deckId, userId, true);
 
     // Xóa từ vựng khỏi bộ thẻ
     await db.delete(deckItems)
@@ -163,8 +184,7 @@ export class DeckService {
    * 6. USER BẤM "BẮT ĐẦU HỌC" BỘ THẺ NÀY (TRACKING PROGRESS)
    */
   static async startStudyDeck(deckId: number, userId: string) {
-    const deck = await db.query.decks.findFirst({ where: eq(decks.id, deckId) });
-    if (!deck) throw new Error('DECK_NOT_FOUND: Bộ thẻ không tồn tại.');
+    await this.requireAccess(deckId, userId);
 
     const existingProgress = await db.query.userDecks.findFirst({
       where: and(eq(userDecks.userId, userId), eq(userDecks.deckId, deckId)),
@@ -189,16 +209,14 @@ export class DeckService {
   /**
    * 7. CẬP NHẬT BỘ THẺ
    */
-  static async updateDeck(deckId: number, input: Partial<CreateDeckInput>, userId: string) {
-    const deck = await db.query.decks.findFirst({ where: eq(decks.id, deckId) });
-    if (!deck) throw new Error('DECK_NOT_FOUND: Bộ thẻ không tồn tại.');
-    if (deck.ownerId !== userId) throw new Error('FORBIDDEN: Không có quyền sửa bộ thẻ này.');
+  static async updateDeck(deckId: number, input: { name?: string; description?: string | null }, userId: string) {
+    await this.requireAccess(deckId, userId, true);
 
     await db.update(decks).set({
       name: input.name,
       description: input.description,
       updatedAt: new Date(),
-    }).where(eq(decks.id, deckId));
+    }).where(ownedDeck(deckId, userId));
 
     return true;
   }
@@ -207,10 +225,8 @@ export class DeckService {
    * 4. XÓA BỘ THẺ
    */
   static async deleteDeck(deckId: number, userId: string) {
-    const deck = await db.query.decks.findFirst({ where: eq(decks.id, deckId) });
-    if (!deck) throw new Error('DECK_NOT_FOUND: Bộ thẻ không tồn tại.');
-    if (deck.ownerId !== userId) throw new Error('FORBIDDEN: Không có quyền xóa bộ thẻ này.');
-    await db.delete(decks).where(eq(decks.id, deckId));
+    await this.requireAccess(deckId, userId, true);
+    await db.delete(decks).where(ownedDeck(deckId, userId));
     return true;
   }
 }

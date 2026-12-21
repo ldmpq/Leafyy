@@ -3,6 +3,8 @@ import { db } from '../../config/database';
 import { userVocabularyProgress, studySessions, deckItems, vocabularies, vocabularyMeanings, reviewLogs, userStreaks } from '../../shared/schema';
 import { calculateSM2 } from './srs.utility';
 
+import { DeckService } from '../deck/deck.service';
+
 export class SrsService {
   /**
    * 1. NGƯỜI DÙNG GỬI KẾT QUẢ ĐÁNH GIÁ (REVIEW) 1 TỪ VỰNG
@@ -106,6 +108,7 @@ export class SrsService {
    * 2. BẮT ĐẦU PHIÊN HỌC
    */
   static async startStudySession(userId: string, deckId: number) {
+    await DeckService.requireAccess(deckId, userId);
     const [session] = await db.insert(studySessions).values({
       userId,
       deckId,
