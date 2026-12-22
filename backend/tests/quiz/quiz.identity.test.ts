@@ -6,7 +6,7 @@ import jwt from 'jsonwebtoken';
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { testEnv } from '../fixtures/env.fixture';
 import { createDatabaseMock } from '../helpers/database.mock';
-import { quizAnswers, quizAttempts, quizQuestions, quizzes, users, userStreaks } from '../../src/shared/schema';
+import { quizAnswers, quizAttempts, quizQuestions, quizzes, users, userStreaks, vocabularyTopics } from '../../src/shared/schema';
 
 const guards = vi.hoisted(() => {
   const attempts: string[] = [];
@@ -45,6 +45,7 @@ const score = vi.fn();
 const streak = vi.fn();
 const lookupUser = vi.fn();
 const loadQuestions = vi.fn();
+const loadTopics = vi.fn();
 
 beforeAll(async () => {
   expect((await import('dotenv')).default.config).toBe(guards.config);
@@ -71,6 +72,7 @@ beforeEach(() => {
         return { limit: () => [{ id: userB }] };
       }
       if (table === quizzes) return { leftJoin: () => ({ groupBy: () => ({ limit: () => [] }) }) };
+      if (table === vocabularyTopics) return { innerJoin: () => ({ where: loadTopics }) };
       if (table === quizQuestions) return {
         where: loadQuestions,
         leftJoin: () => ({ where: () => [] }),
@@ -301,4 +303,52 @@ test('T05 waits for transaction completion before sending success', async () => 
     await pending;
   }
   expectSuccess(await pending);
+});
+
+test.each([
+  ['partial', { 101: 'one' }, 1, 50],
+  ['empty', {}, 0, 0],
+] as const)('%s submission counts unanswered questions as incorrect', async (_, input, correct, percent) => {
+  const r = await submit().send({ answers: input }).expect(200);
+  expect(r.body.data).toMatchObject({ score: percent, correct, incorrect: 2 - correct });
+  expect(answers).toHaveBeenCalledExactlyOnceWith([
+    { attemptId: 73, questionId: 101, userAnswer: correct ? 'one' : null, isCorrect: !!correct },
+    { attemptId: 73, questionId: 102, userAnswer: null, isCorrect: false },
+  ]);
+});
+
+test('rounds the displayed score separately from persisted precision', async () => {
+  loadQuestions.mockReturnValueOnce([...questions, { questionId: 103, correctAnswer: 'three', vocabId: null }]);
+  const r = await submit().send({ answers: { 101: 'one', 102: 'two' } }).expect(200);
+  expect(r.body.data.score).toBe(67);
+  expect(score).toHaveBeenCalledExactlyOnceWith({ score: '66.67' });
+});
+
+test('includes exactly 80 percent in strong topics and aggregates overlapping topics separately', async () => {
+  const ids = [1, 2, 3, 4, 5];
+  loadQuestions.mockReturnValueOnce(ids.map(id => ({ questionId: id, correctAnswer: 'yes', vocabId: 10 + id })));
+  loadTopics.mockReturnValueOnce([
+    ...ids.map(id => ({ vocabId: 10 + id, topicName: 'A' })),
+    { vocabId: 14, topicName: 'B' }, { vocabId: 15, topicName: 'B' },
+  ]);
+  const r = await submit().send({ answers: { 1: 'yes', 2: 'yes', 3: 'yes', 4: 'yes', 5: 'no' } }).expect(200);
+  expect(r.body.data).toMatchObject({
+    score: 80, strongTopics: [{ name: 'A', accuracy: 80 }], reviewTopics: [{ name: 'B', accuracy: 50 }],
+  });
+});
+
+test('accepts the maximum safe quiz ID at the validation boundary', async () => {
+  loadQuestions.mockReturnValueOnce([]);
+  await submit({ userId: userA }, String(Number.MAX_SAFE_INTEGER)).send(body).expect(404);
+  expect(new PgDialect().sqlToQuery(loadQuestions.mock.calls[0][0]).params).toEqual([Number.MAX_SAFE_INTEGER]);
+  noMutation();
+});
+
+test.each([
+  ['quiz', '9007199254740992', body],
+  ['question', '7', { answers: { '9007199254740992': 'one' } }],
+] as const)('rejects unsafe %s IDs before reading questions', async (_, id, input) => {
+  await submit({ userId: userA }, id).send(input).expect(400);
+  expect(database.select).not.toHaveBeenCalled();
+  noMutation();
 });

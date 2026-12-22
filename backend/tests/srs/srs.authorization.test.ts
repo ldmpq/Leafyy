@@ -2,7 +2,7 @@ import request from 'supertest';
 import jwt from 'jsonwebtoken';
 import type { SQL } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
-import { studySessions, userVocabularyProgress } from '../../src/shared/schema';
+import { reviewLogs, studySessions, userStreaks, userVocabularyProgress } from '../../src/shared/schema';
 
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { testEnv } from '../fixtures/env.fixture';
@@ -204,4 +204,69 @@ test('missing personal session returns 404', async () => {
     sql: '("study_sessions"."id" = $1 and "study_sessions"."user_id" = $2)', params: [7, user],
   });
   expect(database.transaction).not.toHaveBeenCalled();
+});
+
+function finishSession() {
+  return request(app).post('/api/srs/sessions/7/end').set('Authorization', bearer).send({
+    totalWords: 1, correctWords: 1, userId: other,
+    logs: [{ userId: other, sessionId: 99, vocabularyId: 9, isCorrect: true, responseQuality: 4, responseTimeMs: 345 }],
+  });
+}
+
+test('already completed session rejects repeat completion before transaction', async () => {
+  sessionLookup.mockResolvedValue({ id: 7, userId: user, endedAt: new Date(1) });
+  const r = await finishSession().expect(400);
+  expect(r.body.success).toBe(false);
+  expect(database.transaction).not.toHaveBeenCalled();
+});
+
+function openSession() {
+  sessionLookup.mockResolvedValue({ id: 7, userId: user, endedAt: null });
+  const updated = vi.fn();
+  const set = vi.fn(() => ({ where: updated }));
+  const logs = vi.fn();
+  const streak = vi.fn();
+  const findFirst = vi.fn().mockResolvedValue(undefined);
+  const tx = {
+    update: vi.fn(() => ({ set })),
+    insert: vi.fn((table: unknown) => {
+      if (table === reviewLogs) return { values: logs };
+      if (table === userStreaks) return { values: streak };
+      throw new Error('Unexpected insert');
+    }),
+    query: { userStreaks: { findFirst } },
+  };
+  database.transaction.mockImplementation(async (work: unknown) => {
+    if (typeof work !== 'function') throw new Error('Expected transaction callback');
+    return work(tx);
+  });
+  return { tx, updated, set, logs, streak, findFirst };
+}
+
+test('completion binds statistics, logs and first streak to the verified session and user', async () => {
+  const { tx, updated, set, logs, streak, findFirst } = openSession();
+  const r = await finishSession().expect(200);
+  expect(r.body).toMatchObject({ success: true, sessionId: 7, streak: { currentStreak: 1, streakGained: true } });
+  expect(database.transaction).toHaveBeenCalledTimes(1);
+  expect(tx.update).toHaveBeenCalledExactlyOnceWith(studySessions);
+  expect(set).toHaveBeenCalledExactlyOnceWith({ totalWords: 1, correctWords: 1, endedAt: expect.any(Date) });
+  expect(sql(updated.mock.calls[0][0]).params).toEqual([7]);
+  expect(logs).toHaveBeenCalledExactlyOnceWith([{
+    sessionId: 7, userId: user, vocabularyId: 9, isCorrect: true, responseQuality: 4,
+    responseTimeMs: 345, reviewedAt: expect.any(Date),
+  }]);
+  expect(sql(findFirst.mock.calls[0][0].where).params).toEqual([user]);
+  expect(streak).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ userId: user, currentStreak: 1 }));
+});
+
+test('failed session log persistence rejects the transaction before streak access', async () => {
+  const { logs, findFirst, streak } = openSession();
+  const failure = new Error('SYNTHETIC_LOG_FAILURE');
+  logs.mockRejectedValueOnce(failure);
+  const r = await finishSession().expect(500);
+  expect(r.body).toMatchObject({ success: false, code: 'INTERNAL_SERVER_ERROR' });
+  expect(r.text).not.toContain(failure.message);
+  await expect(database.transaction.mock.results[0].value).rejects.toBe(failure);
+  expect(findFirst).not.toHaveBeenCalled();
+  expect(streak).not.toHaveBeenCalled();
 });
