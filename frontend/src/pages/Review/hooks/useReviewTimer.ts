@@ -1,7 +1,6 @@
 import { useState, useEffect } from 'react';
 
 export function useReviewTimer(isLoading: boolean, error: string | null, isFinished: boolean, isPaused: boolean) {
-  const [reviewStats, setReviewStats] = useState({ correct: 0, dueNext: 0 });
   const [elapsedTime, setElapsedTime] = useState(0);
 
   useEffect(() => {
@@ -14,5 +13,5 @@ export function useReviewTimer(isLoading: boolean, error: string | null, isFinis
     return () => clearInterval(timer);
   }, [isLoading, error, isFinished, isPaused]);
 
-  return { reviewStats, setReviewStats, elapsedTime, setElapsedTime };
+  return elapsedTime;
 }

@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { AlertTriangle } from 'lucide-react';
 import { useReviewSession } from './hooks/useReviewSession';
@@ -13,45 +14,20 @@ import ReviewDeckSelector from './components/ReviewDeckSelector';
 
 export default function Review() {
   const { deckId } = useParams();
+  const [attempt, setAttempt] = useState(0);
+  if (!deckId) return <ReviewDeckSelector />;
+
+  return <ReviewAttempt key={`${deckId}:${attempt}`} deckId={deckId} onRestart={() => setAttempt(n => n + 1)} />;
+}
+
+function ReviewAttempt({ deckId, onRestart }: { deckId: string; onRestart: () => void }) {
   const navigate = useNavigate();
-
-  const { 
-    session, currentIndex, isFlipped, setIsFlipped, isFinished, 
-    isLoading, error, handleRate, restartSession, isPaused, setIsPaused 
+  const {
+    session, currentIndex, isFlipped, setIsFlipped, isFinished, reviewStats,
+    isLoading, error, handleRate, isPaused, setIsPaused, isSaving,
   } = useReviewSession(deckId);
-  
   const { playAudio } = useTextToSpeech();
-  
-  const { reviewStats, setReviewStats, elapsedTime, setElapsedTime } = useReviewTimer(
-    isLoading, error, isFinished, isPaused
-  );
-
-  const onRateCard = (rating: number) => {
-    const currentCard = session?.cards?.[currentIndex];
-    if (currentCard?.nextIntervals) {
-      const interval = 
-        rating === 1 ? currentCard.nextIntervals.again :
-        rating === 3 ? currentCard.nextIntervals.hard :
-        rating === 4 ? currentCard.nextIntervals.good :
-        currentCard.nextIntervals.easy;
-
-      setReviewStats(prev => ({
-        correct: prev.correct + (rating > 1 ? 1 : 0), 
-        dueNext: prev.dueNext + ((interval !== undefined && interval <= 1) ? 1 : 0) 
-      }));
-    }
-    handleRate(rating);
-  };
-
-  const handleRestartDeck = () => {
-    setReviewStats({ correct: 0, dueNext: 0 });
-    setElapsedTime(0);
-    restartSession();
-  };
-
-  if (!deckId) {
-    return <ReviewDeckSelector />;
-  }
+  const elapsedTime = useReviewTimer(isLoading, error, isFinished, isPaused);
 
   if (isLoading) return <div className="text-center py-20 text-sub font-medium animate-pulse">Đang khởi tạo phiên học...</div>;
   if (error) {
@@ -59,7 +35,7 @@ export default function Review() {
       <div className="flex flex-col items-center justify-center py-32 animate-fade-in px-4 text-center">
         <AlertTriangle className="w-16 h-16 text-red-500 mb-6" />
         <h2 className="text-3xl font-bold text-main mb-4">Oops! Đã xảy ra lỗi</h2>
-        <p className="text-sub mb-8 max-w-md">{error}</p>
+        <p role="alert" className="text-sub mb-8 max-w-md">{error}</p>
         <button onClick={() => navigate(`/deck/${deckId}`)} className="bg-line/50 hover:bg-line text-main px-8 py-3.5 rounded-xl font-bold transition-colors">
           Quay lại Bộ thẻ
         </button>
@@ -85,7 +61,7 @@ export default function Review() {
         correctWords={reviewStats.correct}
         dueNext={reviewStats.dueNext}
         elapsedTime={elapsedTime}
-        onRestart={handleRestartDeck}
+        onRestart={onRestart}
       />
     );
   }
@@ -113,9 +89,10 @@ export default function Review() {
           playAudio={playAudio} displayMeaning={displayMeaning} 
         />
 
-        <RatingControls 
-          isFlipped={isFlipped} onRateCard={onRateCard} card={card} 
-        />
+        <fieldset disabled={isSaving} aria-busy={isSaving}>
+          <RatingControls isFlipped={isFlipped} onRateCard={handleRate} card={card} />
+        </fieldset>
+        {isSaving && <p role="status" className="text-center text-sub">Đang lưu kết quả...</p>}
       </div>
     </div>
   );

@@ -2,11 +2,26 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import axiosClient from '../../../shared/lib/axiosClient';
 import type { Vocabulary } from '../../../shared/types/vocabulary.types';
 
-export const useReviewSession = (deckId: string | undefined) => {
-  const [sessionDeckId, setSessionDeckId] = useState(deckId);
-  const [loadedSession, setSession] = useState<{ sessionId: number; cards: Vocabulary[] } | null>(null);
-  const changingDeck = sessionDeckId !== deckId;
-  const session = changingDeck ? null : loadedSession;
+type ReviewLog = {
+  vocabularyId: number;
+  isCorrect: boolean;
+  responseQuality: number;
+  responseTimeMs: number;
+};
+
+function writeError(error: unknown, completing: boolean) {
+  const status = (error as { response?: { status?: number } } | null)?.response?.status;
+  const action = completing ? 'kết thúc phiên học' : 'lưu đánh giá';
+  const prefix = completing ? 'Đánh giá đã lưu. ' : '';
+  if (status && [400, 401, 403, 404, 422].includes(status)) {
+    return prefix + `Yêu cầu ${action} bị từ chối. Hãy quay lại bộ thẻ để kiểm tra.`;
+  }
+  return prefix + `Chưa thể xác nhận kết quả ${action}. Hãy kiểm tra tiến trình trước khi thử lại.`;
+}
+
+// ReviewAttempt remounts on every deck change and restart.
+export const useReviewSession = (deckId: string) => {
+  const [session, setSession] = useState<{ sessionId: number; cards: Vocabulary[] } | null>(null);
   const generation = useRef<symbol | null>(null);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isFlipped, setIsFlipped] = useState(false);
@@ -14,164 +29,128 @@ export const useReviewSession = (deckId: string | undefined) => {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [isPaused, setIsPaused] = useState(false);
-  
-  const logsRef = useRef<any[]>([]);
+  const [isSaving, setIsSaving] = useState(false);
+  const [reviewStats, setReviewStats] = useState({ correct: 0, dueNext: 0 });
+  const logs = useRef<ReviewLog[]>([]);
+  const claimedIndex = useRef(-1);
 
-  // 1. HÀM KHỞI TẠO TÍCH HỢP FALLBACK
-  const startStudy = useCallback(async () => {
+  useEffect(() => {
     const request = Symbol();
     generation.current = request;
-    setSessionDeckId(deckId);
-    setSession(null);
-    setIsLoading(Boolean(deckId));
-    setIsFinished(false);
-    setCurrentIndex(0);
-    setIsFlipped(false);
-    setIsPaused(false);
-    setError(null);
-    if (!deckId) return;
 
+    async function startStudy() {
+      try {
+        const response = await axiosClient.get(`/srs/decks/${deckId}/study`);
+        if (request !== generation.current) return;
+        const study = response.data?.data;
+        if (!response.data?.success || !Array.isArray(study?.cards)) {
+          setError('Dữ liệu phiên học không hợp lệ.');
+          return;
+        }
+        if (study.cards.length > 0) {
+          if (!Number.isSafeInteger(study.sessionId) || study.sessionId <= 0) {
+            setError('Dữ liệu phiên học không hợp lệ.');
+            return;
+          }
+          setSession(study);
+          return;
+        }
+
+        const fallback = await axiosClient.get(`/library/decks/${deckId}`);
+        if (request !== generation.current) return;
+        const deck = fallback.data?.data;
+        const words = Array.isArray(deck) ? deck : deck?.words;
+        if (fallback.data?.success === false || !Array.isArray(words)) {
+          setError('Dữ liệu bộ thẻ không hợp lệ.');
+        } else if (words.length) {
+          setSession({ sessionId: -1, cards: words });
+        } else {
+          setIsFinished(true);
+        }
+      } catch {
+        if (request === generation.current) setError('Không thể tải phiên học. Hãy kiểm tra kết nối và quyền truy cập bộ thẻ.');
+      } finally {
+        if (request === generation.current) setIsLoading(false);
+      }
+    }
+
+    void startStudy();
+    return () => { generation.current = null; };
+  }, [deckId]);
+
+  const handleRate = useCallback(async (quality: number) => {
+    const request = generation.current;
+    if (!request || !session || !isFlipped || isPaused || isFinished || error) return;
+    const card = session.cards[currentIndex];
+    // Claim synchronously, including the final card until completion is acknowledged.
+    if (!card || claimedIndex.current >= currentIndex) return;
+    claimedIndex.current = currentIndex;
+    const remote = session.sessionId !== -1;
+    let completing = false;
+    setIsSaving(true);
     try {
-      const response = await axiosClient.get(`/srs/decks/${deckId}/study`);
-      if (request !== generation.current) return;
+      if (remote) {
+        const result = await axiosClient.post('/srs/review', { vocabularyId: card.id, quality }, { timeout: 15000 });
+        if (request !== generation.current) return;
+        if (result.data?.success !== true) throw new Error();
+      }
 
-      const study = response.data?.data;
-      if (!response.data?.success || !Array.isArray(study?.cards)) {
-        setError('Dữ liệu phiên học không hợp lệ.');
+      const isCorrect = quality >= 3;
+      logs.current.push({ vocabularyId: card.id, isCorrect, responseQuality: quality, responseTimeMs: 0 });
+      const intervals = card.nextIntervals;
+      const interval = quality === 1 ? intervals?.again : quality === 3 ? intervals?.hard :
+        quality === 4 ? intervals?.good : intervals?.easy;
+      const correct = reviewStats.correct + Number(isCorrect);
+      setReviewStats({ correct, dueNext: reviewStats.dueNext + Number(interval !== undefined && interval <= 1) });
+      setIsFlipped(false);
+
+      if (currentIndex + 1 < session.cards.length) {
+        setCurrentIndex(currentIndex + 1);
         return;
       }
 
-      if (study.cards.length > 0) {
-        setSession(study);
-        logsRef.current = [];
-      } else {
-
-        const fallbackResponse = await axiosClient.get(`/library/decks/${deckId}`);
+      if (remote) {
+        completing = true;
+        const result = await axiosClient.post(`/srs/sessions/${session.sessionId}/end`, {
+          totalWords: logs.current.length,
+          correctWords: correct,
+          logs: logs.current,
+        }, { timeout: 15000 });
         if (request !== generation.current) return;
-        const deck = fallbackResponse.data?.data;
-        const fallbackWords = Array.isArray(deck) ? deck : deck?.words;
-        if (!Array.isArray(fallbackWords)) {
-          setError('Dữ liệu bộ thẻ không hợp lệ.');
-          return;
-        }
-        
-        if (fallbackWords.length > 0) {
-          setSession({
-            sessionId: -1,
-            cards: fallbackWords
-          });
-          logsRef.current = [];
-        } else {
-          setIsFinished(true); // Bộ thẻ thực sự trống
-        }
+        if (result.data?.success !== true) throw new Error();
       }
-    } catch (err: any) {
-      if (request !== generation.current) return;
-      setError(err.response?.data?.message || 'Có lỗi xảy ra khi kết nối API.');
+      setIsFinished(true);
+    } catch (failure) {
+      if (request === generation.current) setError(writeError(failure, completing));
     } finally {
-      if (request === generation.current) setIsLoading(false);
+      if (request === generation.current) setIsSaving(false);
     }
-  }, [deckId]);
+  }, [session, isFlipped, isPaused, isFinished, error, currentIndex, reviewStats]);
 
-  useEffect(() => {
-    startStudy();
-    return () => { generation.current = null; };
-  }, [startStudy]);
-
-  // 2. XỬ LÝ ĐÁNH GIÁ THẺ
-  const handleRate = useCallback(async (quality: number) => {
-    if (!session || isFinished || isPaused) return;
-    
-    const currentCard = session.cards[currentIndex];
-    if (!currentCard) return;
-    const ratedGeneration = generation.current;
-    const sessionLogs = logsRef.current;
-    const isCorrect = quality >= 3;
-
-    try {
-      if (session.sessionId !== -1) {
-        axiosClient.post('/srs/review', { vocabularyId: currentCard.id, quality });
-      }
-    } catch (error) {}
-
-    sessionLogs.push({
-      vocabularyId: currentCard.id, 
-      isCorrect, 
-      responseQuality: quality, 
-      responseTimeMs: 0 
-    });
-    
-    setIsFlipped(false);
-
-    setTimeout(async () => {
-      if (currentIndex < session.cards.length - 1) {
-        if (ratedGeneration === generation.current) setCurrentIndex(prev => prev + 1);
-      } else {
-        // Persist the rated session even if the user has since switched decks.
-        if (ratedGeneration === generation.current) setIsFinished(true);
-        try {
-          if (session.sessionId !== -1) {
-            const correctWords = sessionLogs.filter(l => l.isCorrect).length;
-            await axiosClient.post(`/srs/sessions/${session.sessionId}/end`, {
-              totalWords: session.cards.length,
-              correctWords,
-              logs: sessionLogs
-            });
-          }
-        } catch (err) {
-          console.error('Lỗi khi kết thúc phiên:', err);
-        }
-      }
-    }, 200); 
-  }, [session, currentIndex, isFinished, isPaused]);
-
-  // 3. LẮNG NGHE PHÍM TẮT
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (isFinished || !deckId || error) return;
+      if (!session || isFinished || error || e.repeat) return;
       if (e.key === 'Enter') {
         e.preventDefault();
         setIsPaused(prev => !prev);
         return;
       }
-      if (isPaused) return;
-
+      if (isPaused || isSaving) return;
       if (e.code === 'Space') {
         e.preventDefault();
         setIsFlipped(prev => !prev);
       }
       if (isFlipped) {
-        if (e.key === '1') handleRate(1);
-        if (e.key === '2') handleRate(3);
-        if (e.key === '3') handleRate(4);
-        if (e.key === '4') handleRate(5);
+        const quality = ({ '1': 1, '2': 3, '3': 4, '4': 5 } as Record<string, number>)[e.key];
+        if (quality) void handleRate(quality);
       }
     };
-    
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isFlipped, isFinished, handleRate, deckId, error, isPaused]);
+  }, [session, isFlipped, isFinished, handleRate, error, isPaused, isSaving]);
 
-  const restartSessionLocal = useCallback(() => {
-    if (session && session.cards && session.cards.length > 0) {
-      generation.current = Symbol();
-      setIsFinished(false);
-      setCurrentIndex(0);
-      setIsFlipped(false);
-      setIsPaused(false);
-      setError(null);
-      logsRef.current = []; 
-    } else {
-      startStudy();
-    }
-  }, [session, startStudy]);
-
-  return { 
-    session, currentIndex, isFlipped, setIsFlipped, 
-    isFinished: !changingDeck && isFinished,
-    isLoading: changingDeck || isLoading,
-    error: changingDeck ? null : error, handleRate,
-    restartSession: restartSessionLocal, 
-    isPaused, setIsPaused 
+  return {
+    session, currentIndex, isFlipped, setIsFlipped, isFinished, isLoading, error,
+    handleRate, isPaused, setIsPaused, isSaving, reviewStats,
   };
 };
