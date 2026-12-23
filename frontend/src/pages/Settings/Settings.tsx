@@ -9,10 +9,6 @@ export default function Settings() {
   const { theme, setTheme } = useTheme();
 
   const {
-    dailyGoal, setDailyGoal,
-    reviewPace, setReviewPace,
-    audioAutoplay, setAudioAutoplay,
-    playbackSpeed, setPlaybackSpeed,
     notifications, markAllAsRead
   } = useSettings();
 
@@ -32,12 +28,7 @@ export default function Settings() {
         <div className="lg:col-span-8 space-y-8">
           <AppearanceSection theme={theme as any} setTheme={setTheme} />
           
-          <LearningPreferencesSection 
-            dailyGoal={dailyGoal} setDailyGoal={setDailyGoal}
-            reviewPace={reviewPace} setReviewPace={setReviewPace}
-            audioAutoplay={audioAutoplay} setAudioAutoplay={setAudioAutoplay}
-            playbackSpeed={playbackSpeed} setPlaybackSpeed={setPlaybackSpeed}
-          />
+          <LearningPreferencesSection />
           
           <AccountSecuritySection />
         </div>

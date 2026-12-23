@@ -17,13 +17,8 @@ export default function DashboardHero({
   weeklyActivity = [false, false, false, false, false, false, false], 
   onContinue 
 }: DashboardHeroProps) {
-  const circleCircumference = 226; 
-  // Fallback mục tiêu > 0 để tránh lỗi chia cho 0 (NaN) khi chưa có data
-  const progressRatio = Math.min(dailyGoal.current / (dailyGoal.target || 1), 1);
-  const strokeDashoffset = circleCircumference - (circleCircumference * progressRatio);
-
   const weekDays = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
-  const currentDayIndex = (new Date().getDay() + 6) % 7;
+  const currentDayIndex = (new Date().getUTCDay() + 6) % 7;
 
   return (
     <div className="bg-gradient-to-br from-app to-brand/5 rounded-[2rem] p-10 flex flex-col md:flex-row justify-between items-center shadow-[0_4px_20px_rgb(0,0,0,0.02)] border border-line mb-8 gap-8">
@@ -45,17 +40,9 @@ export default function DashboardHero({
       <div className="flex gap-4 md:gap-6 w-full md:w-auto justify-center">
         {/* Daily Goal Card */}
         <div className="bg-surface rounded-[1.5rem] p-6 shadow-sm border border-line flex flex-col items-center justify-center min-w-[150px]">
-          <h3 className="text-[11px] font-bold text-sub mb-4 tracking-wide uppercase">Daily Goal</h3>
-          <div className="relative w-20 h-20 flex items-center justify-center">
-            <svg className="w-full h-full transform -rotate-90">
-              <circle cx="40" cy="40" r="36" strokeWidth="6" fill="transparent" className="stroke-line" />
-              <circle cx="40" cy="40" r="36" strokeWidth="6" fill="transparent" strokeDasharray={circleCircumference} strokeDashoffset={strokeDashoffset} className="stroke-brand transition-all duration-1000" strokeLinecap="round" />
-            </svg>
-            <div className="absolute flex flex-col items-center">
-              <span className="text-2xl font-bold text-main leading-none">{dailyGoal.current}</span>
-              <span className="text-[9px] text-sub font-bold mt-0.5">/{dailyGoal.target}</span>
-            </div>
-          </div>
+          <h3 className="text-[11px] font-bold text-sub mb-4 tracking-wide uppercase">Ôn hôm nay (UTC)</h3>
+          <span className="text-2xl font-bold text-main">{dailyGoal.current} từ</span>
+          <span className="text-xs text-sub">Mục tiêu học: {dailyGoal.target} phút/ngày</span>
         </div>
 
         {/* Current Streak Card */}

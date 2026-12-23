@@ -7,7 +7,9 @@ import ProfileActivities from './components/ProfileActivities';
 import ProfileAchievements from './components/ProfileAchievements';
 
 export default function Profile() {
-  const { user, dashboard, favoriteDecks, activities, achievements, isLoading } = useProfile();
+  const { user, dashboard, decks, activities, unauthorized, isLoading } = useProfile();
+
+  if (unauthorized) return <p role="alert">Vui lòng đăng nhập để xem hồ sơ.</p>;
 
   if (isLoading) {
     return (
@@ -19,32 +21,29 @@ export default function Profile() {
   }
 
   const userName = dashboard?.userName || user?.displayName || 'Người dùng';
-  const mastery = dashboard?.mastered?.percentage || 0;
-  const streak = dashboard?.streak || 0;
-  const dailyGoalMins = dashboard?.dailyGoal?.target || 30;
 
   return (
     <div className="w-full max-w-[1200px] mx-auto animate-fade-in pb-12 px-4 md:px-8 mt-6 text-main transition-colors">
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-        
+
         {/* ================= CỘT TRÁI ================= */}
         <div className="lg:col-span-4 space-y-6">
-          <ProfileUserCard 
-            user={user} 
-            userName={userName} 
-            mastery={mastery} 
-            streak={streak} 
+          <ProfileUserCard
+            user={user}
+            userName={userName}
+            mastery={dashboard?.mastered.count}
+            streak={dashboard?.streak}
           />
-          <ProfileGoalsCard dailyGoalMins={dailyGoalMins} />
+          {dashboard ? <ProfileGoalsCard {...dashboard.dailyGoal} /> : <p role="alert">Không tải được thống kê.</p>}
         </div>
 
         {/* ================= CỘT PHẢI ================= */}
         <div className="lg:col-span-8 flex flex-col gap-6">
-          <ProfileFavoriteDecks favoriteDecks={favoriteDecks} />
+          {decks ? <ProfileFavoriteDecks favoriteDecks={decks} /> : <p role="alert">Không tải được bộ thẻ.</p>}
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6 flex-1">
-            <ProfileActivities activities={activities} />
-            <ProfileAchievements achievements={achievements} />
+            {activities ? <ProfileActivities activities={activities} /> : <p role="alert">Không tải được hoạt động.</p>}
+            <ProfileAchievements />
           </div>
         </div>
 
