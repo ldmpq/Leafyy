@@ -1,98 +1,104 @@
 import { Request, Response } from 'express';
-import { eq, and, sql, gte, lte, desc } from 'drizzle-orm';
+import { eq, and, sql, gte, lt, desc, isNotNull } from 'drizzle-orm';
+import { z } from 'zod';
 import { db } from '../../config/database';
-import { users, userStreaks, userVocabularyProgress, reviewLogs, quizzes } from '../../shared/schema';
+import { users, userStreaks, userVocabularyProgress, reviewLogs, quizzes, quizAttempts, studySessions, vocabularies } from '../../shared/schema';
 
 export const getDashboardData = async (req: Request, res: Response): Promise<void> => {
   try {
-    const userId = (req as any).user?.userId;
+    const identity = z.guid().safeParse(req.user?.userId);
 
-    if (!userId) {
+    if (!identity.success) {
       res.status(401).json({ success: false, message: 'Unauthorized access' });
       return;
     }
 
-    // Thiết lập các mốc thời gian chuẩn
+    const userId = identity.data;
     const now = new Date();
-    const startOfToday = new Date(now.setHours(0, 0, 0, 0));
-    const endOfToday = new Date(now.setHours(23, 59, 59, 999));
-    
-    // Mốc tính thẻ quá hạn (Trễ hơn 1 ngày)
-    const yesterday = new Date();
-    yesterday.setDate(yesterday.getDate() - 1);
-    yesterday.setHours(23, 59, 59, 999);
-
-    // Mốc 90 ngày cho Heatmap
-    const ninetyDaysAgo = new Date();
-    ninetyDaysAgo.setDate(ninetyDaysAgo.getDate() - 89);
-    ninetyDaysAgo.setHours(0, 0, 0, 0);
+    const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+    const dayMs = 86400000;
+    const yesterday = new Date(today - 1);
+    const reviewDate = sql<string>`TO_CHAR(${reviewLogs.reviewedAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD')`;
 
     const [
       userRecordArr,
-      todayReviewCountResult,
+      [reviews],
       streakRecordArr,
-      masteredCountResult,
+      hsk,
       upcomingQuizArr,
       heatmapLogs,
-      srsStatsResult
+      srsStatsResult,
+      [sessions],
+      [quiz]
     ] = await Promise.all([
       // QUERY 1: User & Daily Goal
       db.select({ displayName: users.displayName, dailyGoal: users.dailyGoal })
         .from(users).where(eq(users.id, userId)),
 
-      // QUERY 2: Số từ ôn hôm nay
-      db.select({ count: sql<number>`count(distinct ${reviewLogs.vocabularyId})` })
-        .from(reviewLogs).where(
-          and(
-            eq(reviewLogs.userId, userId),
-            gte(reviewLogs.reviewedAt, startOfToday),
-            lte(reviewLogs.reviewedAt, endOfToday)
-          )
-        ),
+      db.select({
+        events: sql<number>`count(*)::int`,
+        uniqueWords: sql<number>`count(distinct ${reviewLogs.vocabularyId})::int`,
+      }).from(reviewLogs).where(eq(reviewLogs.userId, userId)),
 
       // QUERY 3: Streak
       db.select({ currentStreak: userStreaks.currentStreak })
         .from(userStreaks).where(eq(userStreaks.userId, userId)),
 
-      // QUERY 4: Từ đã Mastered
-      db.select({ count: sql<number>`count(*)` })
-        .from(userVocabularyProgress)
-        .where(
-          and(
-            eq(userVocabularyProgress.userId, userId),
-            eq(userVocabularyProgress.status, 'mastered')
-          )
-        ),
+      // Match Library's non-new definition and count each vocabulary only once.
+      db.select({
+        level: vocabularies.hskLevel,
+        learned: sql<number>`count(distinct ${userVocabularyProgress.vocabularyId})::int`,
+        mastered: sql<number>`count(distinct ${userVocabularyProgress.vocabularyId}) filter (where ${userVocabularyProgress.status} = 'mastered')::int`,
+      }).from(userVocabularyProgress)
+        .innerJoin(vocabularies, eq(vocabularies.id, userVocabularyProgress.vocabularyId))
+        .where(and(eq(userVocabularyProgress.userId, userId), sql`${userVocabularyProgress.status} <> 'new'`))
+        .groupBy(vocabularies.hskLevel).orderBy(vocabularies.hskLevel),
 
       // QUERY 5: Upcoming Quiz
       db.select({ title: quizzes.title }).from(quizzes).orderBy(desc(quizzes.id)).limit(1),
 
       // QUERY 6: Heatmap 90 ngày
       db.select({
-          dateStr: sql<string>`TO_CHAR(${reviewLogs.reviewedAt}, 'YYYY-MM-DD')`,
+          dateStr: reviewDate,
           count: sql<number>`count(distinct ${reviewLogs.vocabularyId})::int`,
         })
         .from(reviewLogs)
-        .where(and(eq(reviewLogs.userId, userId), gte(reviewLogs.reviewedAt, ninetyDaysAgo)))
-        .groupBy(sql`TO_CHAR(${reviewLogs.reviewedAt}, 'YYYY-MM-DD')`),
+        .where(and(eq(reviewLogs.userId, userId), gte(reviewLogs.reviewedAt, new Date(today - 89 * dayMs)),
+          lt(reviewLogs.reviewedAt, new Date(today + dayMs))))
+        .groupBy(reviewDate),
 
       // QUERY 7: Thống kê tổng quan thẻ SRS (Thay thế cho việc fetch 1 flashcard đơn lẻ)
       db.select({
         newCount: sql<number>`SUM(CASE WHEN ${userVocabularyProgress.status} = 'new' THEN 1 ELSE 0 END)::int`,
-        readyCount: sql<number>`SUM(CASE WHEN ${userVocabularyProgress.nextReviewAt} <= ${new Date().toISOString()} AND ${userVocabularyProgress.nextReviewAt} > ${yesterday.toISOString()} THEN 1 ELSE 0 END)::int`,
+        readyCount: sql<number>`SUM(CASE WHEN ${userVocabularyProgress.nextReviewAt} <= ${now.toISOString()} AND ${userVocabularyProgress.nextReviewAt} > ${yesterday.toISOString()} THEN 1 ELSE 0 END)::int`,
         overdueCount: sql<number>`SUM(CASE WHEN ${userVocabularyProgress.nextReviewAt} <= ${yesterday.toISOString()} THEN 1 ELSE 0 END)::int`,
       })
       .from(userVocabularyProgress)
-      .where(eq(userVocabularyProgress.userId, userId))
+      .where(eq(userVocabularyProgress.userId, userId)),
+
+      db.select({ completed: sql<number>`count(*)::int` }).from(studySessions)
+        .where(and(eq(studySessions.userId, userId), isNotNull(studySessions.endedAt))),
+
+      db.select({
+        attempts: sql<number>`count(${quizAttempts.score})::int`,
+        average: sql<number | null>`round(avg(${quizAttempts.score}), 2)::float8`,
+      }).from(quizAttempts).where(eq(quizAttempts.userId, userId))
     ]);
 
     // =========================================================================
     // XỬ LÝ DỮ LIỆU SAU KHI QUERY
     // =========================================================================
-    const dailyTarget = userRecordArr[0]?.dailyGoal || 20;
-    const dailyCurrent = Number(todayReviewCountResult[0]?.count || 0);
+    const [user] = userRecordArr;
+    if (!user) {
+      res.status(401).json({ success: false, message: 'Unauthorized access' });
+      return;
+    }
+    const dailyTarget = user.dailyGoal || 20;
+    const reviewDays = heatmapLogs.map(log => ({ date: log.dateStr, words: Number(log.count) }))
+      .sort((a, b) => a.date.localeCompare(b.date));
+    const dailyCurrent = reviewDays.find(day => day.date === now.toISOString().slice(0, 10))?.words ?? 0;
     const streakCount = streakRecordArr[0]?.currentStreak || 0;
-    const masteredCount = Number(masteredCountResult[0]?.count || 0);
+    const masteredCount = hsk.reduce((total, row) => total + row.mastered, 0);
 
     // Tạo mảng 90 phần tử (chứa các số từ 0 -> 4) cho UI Heatmap
     const weeklyProgress: number[] = [];
@@ -100,8 +106,7 @@ export const getDashboardData = async (req: Request, res: Response): Promise<voi
     
     // Quét từ 89 ngày trước cho đến hôm nay
     for (let i = 89; i >= 0; i--) {
-      const d = new Date();
-      d.setDate(d.getDate() - i);
+      const d = new Date(today - i * dayMs);
       const dateString = d.toISOString().split('T')[0];
       
       const count = heatmapMap.get(dateString) || 0;
@@ -121,7 +126,7 @@ export const getDashboardData = async (req: Request, res: Response): Promise<voi
       success: true,
       message: 'Dashboard data fetched successfully',
       data: {
-        userName: userRecordArr[0]?.displayName || 'Learner',
+        userName: user.displayName || 'Learner',
         dailyGoal: { current: dailyCurrent, target: dailyTarget },
         streak: streakCount,
         flashcard: {
@@ -138,14 +143,14 @@ export const getDashboardData = async (req: Request, res: Response): Promise<voi
           percentage: 12,
         },
         weeklyProgress,
+        reviewDays,
+        analytics: { hsk, reviews, sessions: sessions.completed, quiz },
       },
     });
-  } catch (error: any) {
-    console.error('Error fetching dashboard data:', error);
+  } catch {
     res.status(500).json({
       success: false,
       message: 'Internal Server Error',
-      error: error.message,
     });
   }
 };

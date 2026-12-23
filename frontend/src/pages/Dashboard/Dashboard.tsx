@@ -6,7 +6,6 @@ import DashboardHero from './components/DashboardHero';
 import ReviewWidget from './components/ReviewWidget';
 import CurrentCourseWidget from './components/CurrentCourseWidget';
 import RecommendedDecks from './components/RecommendedDecks';
-import ActivityHeatmap from '../../shared/components/ActivityHeatmap';
 
 export default function Dashboard() {
   const navigate = useNavigate();
@@ -25,13 +24,13 @@ export default function Dashboard() {
   if (error || !data) {
     return (
       <div className="bg-brand/10 text-brand p-4 rounded-xl text-center font-medium border border-brand/20">
-        {error || 'Không có dữ liệu.'}
+        {error || 'Không có dữ liệu.'} <button onClick={refetch}>Thử lại</button>
       </div>
     );
   }
 
   const weeklyActivity = [false, false, false, false, false, false, false];
-  const currentDayIndex = (new Date().getDay() + 6) % 7; // 0 (T2) -> 6 (CN)
+  const currentDayIndex = (new Date().getUTCDay() + 6) % 7; // 0 (T2) -> 6 (CN)
   
   if (data.weeklyProgress && data.weeklyProgress.length > 0) {
     const todayDataIndex = data.weeklyProgress.length - 1; 
@@ -65,13 +64,13 @@ export default function Dashboard() {
 
         <CurrentCourseWidget 
           mastered={data.mastered}
-          onExplore={() => navigate('/courses')}
+          onExplore={() => navigate('/progress')}
         />
       </div>
 
       <div className="mt-8 space-y-8">
         <RecommendedDecks />
-        <ActivityHeatmap weeklyProgress={data.weeklyProgress} />
+
       </div>
 
     </div>

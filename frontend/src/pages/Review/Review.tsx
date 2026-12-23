@@ -26,7 +26,7 @@ function ReviewAttempt({ deckId, onRestart }: { deckId: string; onRestart: () =>
     session, currentIndex, isFlipped, setIsFlipped, isFinished, reviewStats,
     isLoading, error, handleRate, isPaused, setIsPaused, isSaving,
   } = useReviewSession(deckId);
-  const { playAudio } = useTextToSpeech();
+  const { playAudio } = useTextToSpeech(isFlipped ? session?.cards?.[currentIndex]?.simplified : undefined);
   const elapsedTime = useReviewTimer(isLoading, error, isFinished, isPaused);
 
   if (isLoading) return <div className="text-center py-20 text-sub font-medium animate-pulse">Đang khởi tạo phiên học...</div>;
