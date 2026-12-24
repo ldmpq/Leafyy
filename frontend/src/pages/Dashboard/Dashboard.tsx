@@ -6,6 +6,7 @@ import DashboardHero from './components/DashboardHero';
 import ReviewWidget from './components/ReviewWidget';
 import CurrentCourseWidget from './components/CurrentCourseWidget';
 import RecommendedDecks from './components/RecommendedDecks';
+import ActivityHeatmap from '../../shared/components/ActivityHeatmap';
 
 export default function Dashboard() {
   const navigate = useNavigate();
@@ -70,7 +71,7 @@ export default function Dashboard() {
 
       <div className="mt-8 space-y-8">
         <RecommendedDecks />
-
+        <ActivityHeatmap reviewDays={data.reviewDays} />
       </div>
 
     </div>
