@@ -80,6 +80,13 @@ For every security-sensitive change, explicitly verify **authentication, authori
 - Review the final diff for unintended files and behavior. Do not commit, push, or alter branches unless explicitly requested.
 - For database changes, provide a migration summary and wait for explicit approval before executing any database-changing command.
 
+## Product and Existing Feature Preservation
+
+- Follow [approved Product Decisions D01–D12](docs/product-decisions.md). Preserve user-facing functionality unless removal or replacement is explicitly approved.
+- Inventory affected behavior before refactoring. Compare behavior and UI before and after changes. Preserve Leafyy branding, mascot, learning structure and architecture unless separately approved.
+- Never fabricate production data to fill gaps or report success before confirmation. Distinguish loading, error, empty, unavailable and disabled states.
+- Add regression tests for affected behavior. Verify material user-facing changes in a browser. Passing automated tests alone cannot establish complete product quality.
+
 ## Verified unknowns
 
 Production hosting and URLs, deployment-time configuration, live database state, migration history outside the repository, and external-provider availability are not established by the checked-in source. Verify these with the user or deployment documentation rather than assuming them.
