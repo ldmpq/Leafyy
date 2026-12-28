@@ -1,20 +1,22 @@
-import app from './app';
-import { env } from './config/env';
-import { db } from './config/database';
-
 const startServer = async () => {
+  let phase: 'import' | 'probe' | 'bind' = 'import';
   try {
-    await db.execute('SELECT 1');
-    console.log('✅ Kết nối PostgreSQL qua Drizzle ORM thành công!');
+    // Load in order inside the error boundary. The database constructs its client on import.
+    const { env }: typeof import('./config/env') = require('./config/env');
+    const { db }: typeof import('./config/database') = require('./config/database');
+    const { default: app }: typeof import('./app') = require('./app');
 
-    app.listen(env.PORT, () => {
-      console.log(`🚀 Server đang chạy tại: http://localhost:${env.PORT}`);
-      console.log(`📚 Swagger API Docs tại: http://localhost:${env.PORT}/api-docs`);
+    phase = 'probe';
+    await db.execute('SELECT 1');
+    phase = 'bind';
+    await new Promise<void>((resolve, reject) => {
+      app.listen(env.PORT, (error?: Error) => error ? reject() : resolve());
     });
-  } catch (error) {
-    console.error('❌ Lỗi khởi động server:', error);
+    console.log('startup ready');
+  } catch {
+    console.error('startup failure', phase);
     process.exit(1);
   }
 };
 
-startServer();
+void startServer();
