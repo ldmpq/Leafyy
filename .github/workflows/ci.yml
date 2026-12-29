@@ -49,3 +49,48 @@ jobs:
       - run: npx --no-install tsc --noEmit
       - run: npm test
       - run: npm run build
+
+  linux-supplemental:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.x'
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+      - name: Verify committed inputs before installation
+        run: node .github/scripts/verify-candidate.mjs before
+      - name: Verify clean installs and build backend
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          (cd frontend && npm ci && npm ls --all)
+          (cd backend && npm ci && npm ls --all && npm run build)
+      - name: Run isolated compiled startup checks
+        working-directory: backend
+        timeout-minutes: 5
+        env:
+          npm_config_loglevel: silent
+        run: |
+          umask 077
+          OPS1_TEST_BUILT=1 npm test -- tests/infrastructure/startup.test.ts --reporter=json > "$RUNNER_TEMP/startup.json" 2>/dev/null
+      - name: Validate results and compare protected inputs
+        env:
+          CI_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node .github/scripts/verify-candidate.mjs after "$(npm --version)"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-supplemental-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/candidate-evidence/before.json
+            ${{ runner.temp }}/candidate-evidence/after.json
+            ${{ runner.temp }}/candidate-evidence/summary.json
+          if-no-files-found: error
+          retention-days: 14
