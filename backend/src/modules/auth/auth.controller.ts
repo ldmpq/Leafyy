@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { AuthService } from './auth.service';
+import { AccountRejection, AuthService } from './auth.service';
 import { mapAuthError } from './auth.error';
 import { RegisterInput, LoginInput, RefreshTokenInput, UpdatePasswordInput } from './auth.validation';
 
@@ -12,9 +12,9 @@ export class AuthController {
         message: 'Đăng ký tài khoản thành công! 🎉',
         data: result,
       });
-    } catch (error: any) {
-      if (error.message && error.message.startsWith('EMAIL_EXISTS')) {
-        res.status(400).json({ success: false, message: error.message.split(': ')[1] });
+    } catch (error) {
+      if (error instanceof AccountRejection && error.kind === 'EMAIL_EXISTS') {
+        res.status(400).json({ success: false, message: 'Email này đã được đăng ký trong hệ thống!' });
         return;
       }
       throw error;
@@ -29,9 +29,9 @@ export class AuthController {
         message: 'Đăng nhập thành công!',
         data: result,
       });
-    } catch (error: any) {
-      if (error.message && error.message.startsWith('INVALID_CREDENTIALS')) {
-        res.status(401).json({ success: false, message: error.message.split(': ')[1] });
+    } catch (error) {
+      if (error instanceof AccountRejection && error.kind === 'INVALID_CREDENTIALS') {
+        res.status(401).json({ success: false, message: 'Email hoặc mật khẩu không chính xác!' });
         return;
       }
       throw error;
@@ -62,9 +62,9 @@ export class AuthController {
         success: true,
         data: userProfile,
       });
-    } catch (error: any) {
-      if (error.message && error.message.startsWith('USER_NOT_FOUND')) {
-        res.status(404).json({ success: false, message: error.message.split(': ')[1] });
+    } catch (error) {
+      if (error instanceof AccountRejection && error.kind === 'USER_NOT_FOUND') {
+        res.status(404).json({ success: false, message: 'Không tìm thấy thông tin người dùng.' });
         return;
       }
       throw error;
@@ -80,9 +80,9 @@ export class AuthController {
         success: true,
         message: 'Cập nhật mật khẩu thành công!',
       });
-    } catch (error: any) {
-      if (error.message && error.message.startsWith('INVALID_PASSWORD')) {
-        res.status(400).json({ success: false, message: error.message.split(': ')[1] });
+    } catch (error) {
+      if (error instanceof AccountRejection && error.kind === 'INVALID_PASSWORD') {
+        res.status(400).json({ success: false, message: 'Mật khẩu hiện tại không chính xác!' });
         return;
       }
       throw error;
@@ -108,10 +108,15 @@ export class AuthController {
         success: true,
         message: 'Thiết lập hành trình học tập thành công!',
       });
-    } catch (error: any) {
-      console.error('🔥 LỖI BACKEND ONBOARDING:', error);
-      if (error.message && error.message.startsWith('USER_NOT_FOUND')) {
-        res.status(404).json({ success: false, message: error.message.split(': ')[1] });
+    } catch (error) {
+      const missing = error instanceof AccountRejection && error.kind === 'USER_NOT_FOUND';
+      console.error({
+        event: 'auth_setup_profile',
+        status: missing ? 404 : 500,
+        category: missing ? 'USER_NOT_FOUND' : 'INTERNAL_SERVER_ERROR',
+      });
+      if (missing) {
+        res.status(404).json({ success: false, message: 'Không tìm thấy thông tin người dùng.' });
         return;
       }
       res.status(500).json({ success: false, message: 'Lỗi hệ thống khi lưu cài đặt' });

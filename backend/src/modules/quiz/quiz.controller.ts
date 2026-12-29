@@ -42,8 +42,8 @@ export const getRecommendedQuizzes = async (req: Request, res: Response): Promis
     });
 
     res.status(200).json({ success: true, data: formattedData });
-  } catch (error) {
-    console.error('Lỗi khi fetch recommended quizzes:', error);
+  } catch {
+    console.error({ event: 'quiz_recommendations', status: 500, category: 'INTERNAL_SERVER_ERROR' });
     res.status(500).json({ success: false, message: 'Lỗi server khi tải danh sách Quiz' });
   }
 };
@@ -71,8 +71,8 @@ export const getQuizQuestions = async (req: Request, res: Response): Promise<voi
       .where(eq(quizQuestions.quizId, quizId));
 
     res.status(200).json({ success: true, data: questionsList });
-  } catch (error) {
-    console.error('Error fetching quiz questions:', error);
+  } catch {
+    console.error({ event: 'quiz_questions', status: 500, category: 'INTERNAL_SERVER_ERROR' });
     res.status(500).json({ success: false, message: 'Lỗi server khi tải câu hỏi' });
   }
 };

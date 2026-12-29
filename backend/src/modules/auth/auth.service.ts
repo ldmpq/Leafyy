@@ -9,6 +9,12 @@ import { classifyJwtError, generateTokens, TokenPayload } from './auth.utility';
 import { AuthError } from './auth.error';
 import { RegisterInput, LoginInput, UpdatePasswordInput } from './auth.validation';
 
+export class AccountRejection extends Error {
+  constructor(readonly kind: 'EMAIL_EXISTS' | 'INVALID_CREDENTIALS' | 'USER_NOT_FOUND' | 'INVALID_PASSWORD') {
+    super(kind);
+  }
+}
+
 export class AuthService {
   // HÀM NỘI BỘ: TỰ ĐỘNG CẬP NHẬT STREAK KHI USER MỞ APP HOẶC ĐĂNG NHẬP
   private static async updateUserStreak(userId: string) {
@@ -58,7 +64,7 @@ export class AuthService {
     });
 
     if (existingUser) {
-      throw new Error('EMAIL_EXISTS: Email này đã được đăng ký trong hệ thống!');
+      throw new AccountRejection('EMAIL_EXISTS');
     }
 
     const hashedPassword = await hashPassword(password);
@@ -112,12 +118,12 @@ export class AuthService {
     });
 
     if (!user || !user.passwordHash) {
-      throw new Error('INVALID_CREDENTIALS: Email hoặc mật khẩu không chính xác!');
+      throw new AccountRejection('INVALID_CREDENTIALS');
     }
 
     const isPasswordValid = await comparePassword(password, user.passwordHash);
     if (!isPasswordValid) {
-      throw new Error('INVALID_CREDENTIALS: Email hoặc mật khẩu không chính xác!');
+      throw new AccountRejection('INVALID_CREDENTIALS');
     }
 
     const [updatedUser] = await db
@@ -184,7 +190,7 @@ export class AuthService {
     });
 
     if (!user) {
-      throw new Error('USER_NOT_FOUND: Không tìm thấy thông tin người dùng.');
+      throw new AccountRejection('USER_NOT_FOUND');
     }
 
     const { passwordHash, ...userResponse } = user;
@@ -203,13 +209,13 @@ export class AuthService {
     });
 
     if (!user || !user.passwordHash) {
-      throw new Error('USER_NOT_FOUND: Không tìm thấy thông tin người dùng.');
+      throw new AccountRejection('USER_NOT_FOUND');
     }
 
     // Kiểm tra mật khẩu hiện tại có đúng không
     const isPasswordValid = await comparePassword(currentPassword, user.passwordHash);
     if (!isPasswordValid) {
-      throw new Error('INVALID_PASSWORD: Mật khẩu hiện tại không chính xác!');
+      throw new AccountRejection('INVALID_PASSWORD');
     }
 
     const hashedNewPassword = await hashPassword(newPassword);
@@ -226,7 +232,7 @@ export class AuthService {
     });
 
     if (!user) {
-      throw new Error('USER_NOT_FOUND: Không tìm thấy thông tin người dùng.');
+      throw new AccountRejection('USER_NOT_FOUND');
     }
     const finalGoals = Array.isArray(learningGoals) ? learningGoals : [];
     await db.update(users)

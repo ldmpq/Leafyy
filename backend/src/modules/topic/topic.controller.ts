@@ -11,13 +11,10 @@ export class TopicController {
         message: 'Lấy danh sách chủ đề thành công',
         data: result 
       });
-    } catch (error: any) {
-      console.error('Lỗi khi lấy danh sách chủ đề:', error);
-      res.status(500).json({ 
-        success: false, 
-        message: 'Lỗi server khi lấy danh sách chủ đề', 
-        error: error.message 
-      });
+    } catch {
+      console.error({ event: 'topic_list', status: 500, category: 'INTERNAL_SERVER_ERROR' });
+      const message = 'Lỗi server khi lấy danh sách chủ đề';
+      res.status(500).json({ success: false, message, error: message });
     }
   }
 }

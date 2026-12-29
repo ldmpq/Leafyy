@@ -16,8 +16,9 @@ export const translateController = {
       const data = await translateService.processTranslation(text, safeSource, safeTarget);
       
       return res.status(200).json({ success: true, message: 'Dịch thuật thành công', data });
-    } catch (error: any) {
-      return res.status(500).json({ success: false, message: 'Lỗi dịch thuật', error: error.message });
+    } catch {
+      const message = 'Lỗi dịch thuật';
+      return res.status(500).json({ success: false, message, error: message });
     }
   },
 
@@ -31,8 +32,9 @@ export const translateController = {
       const data = await translateService.processConversion(text, type);
       
       return res.status(200).json({ success: true, message: 'Chuyển đổi thành công', data });
-    } catch (error: any) {
-      return res.status(500).json({ success: false, message: 'Lỗi chuyển đổi', error: error.message });
+    } catch {
+      const message = 'Lỗi chuyển đổi';
+      return res.status(500).json({ success: false, message, error: message });
     }
   }
 };

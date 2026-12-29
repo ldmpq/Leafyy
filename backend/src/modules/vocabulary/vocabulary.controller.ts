@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { VocabularyService } from './vocabulary.service';
+import { VocabularyRejection, VocabularyService } from './vocabulary.service';
 import { GetVocabulariesQuery, CreateVocabularyInput } from './vocabulary.validation';
 import { eq } from 'drizzle-orm';
 import { db } from '../../config/database';
@@ -32,16 +32,13 @@ export class VocabularyController {
         success: true,
         data: result,
       });
-    } catch (error: any) {
-      if (error.message && error.message.startsWith('VOCAB_NOT_FOUND')) {
-        res.status(404).json({ success: false, message: error.message.split(': ')[1] });
+    } catch (error) {
+      if (error instanceof VocabularyRejection && error.kind === 'VOCAB_NOT_FOUND') {
+        res.status(404).json({ success: false, message: 'Không tìm thấy từ vựng này trong hệ thống.' });
         return;
       }
-      res.status(500).json({ 
-        success: false, 
-        message: 'Lỗi server khi lấy chi tiết từ vựng',
-        error: error.message 
-      });
+      const message = 'Lỗi server khi lấy chi tiết từ vựng';
+      res.status(500).json({ success: false, message, error: message });
     }
   }
 
@@ -53,9 +50,9 @@ export class VocabularyController {
         message: 'Thêm từ vựng mới thành công! 🎉',
         data: result,
       });
-    } catch (error: any) {
-      if (error.message && error.message.startsWith('VOCAB_EXISTS')) {
-        res.status(400).json({ success: false, message: error.message.split(': ')[1] });
+    } catch (error) {
+      if (error instanceof VocabularyRejection && error.kind === 'VOCAB_EXISTS') {
+        res.status(400).json({ success: false, message: 'Từ vựng này đã tồn tại.' });
         return;
       }
       throw error;
