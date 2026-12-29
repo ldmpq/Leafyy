@@ -5,6 +5,12 @@ import { calculateSM2 } from './srs.utility';
 
 import { DeckService } from '../deck/deck.service';
 
+export class SessionRejection extends Error {
+  constructor(readonly kind: 'SESSION_NOT_FOUND' | 'SESSION_ENDED') {
+    super(kind);
+  }
+}
+
 export class SrsService {
   /**
    * 1. NGƯỜI DÙNG GỬI KẾT QUẢ ĐÁNH GIÁ (REVIEW) 1 TỪ VỰNG
@@ -216,8 +222,8 @@ export class SrsService {
       where: and(eq(studySessions.id, sessionId), eq(studySessions.userId, userId))
     });
 
-    if (!session) throw new Error('SESSION_NOT_FOUND: Không tìm thấy phiên học này.');
-    if (session.endedAt) throw new Error('SESSION_ENDED: Phiên học này đã được kết thúc trước đó.');
+    if (!session) throw new SessionRejection('SESSION_NOT_FOUND');
+    if (session.endedAt) throw new SessionRejection('SESSION_ENDED');
 
     const streakInfo = await db.transaction(async (tx) => {
       await tx.update(studySessions)

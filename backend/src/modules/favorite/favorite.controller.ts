@@ -22,9 +22,10 @@ export class FavoriteController {
 
       const result = await FavoriteService.toggleFavorite(userId, vocabularyId.data);
       res.status(200).json({ success: true, ...result });
-    } catch (error: any) {
-      console.error('🔥 Lỗi Controller toggleFavorite:', error);
-      res.status(500).json({ success: false, message: 'Lỗi server', error: error.message });
+    } catch {
+      console.error({ event: 'favorite_toggle', status: 500, category: 'INTERNAL_SERVER_ERROR' });
+      const message = 'Lỗi server';
+      res.status(500).json({ success: false, message, error: message });
     }
   }
 
@@ -40,8 +41,8 @@ export class FavoriteController {
 
       const ids = await FavoriteService.getFavoriteIds(userId);
       res.status(200).json({ success: true, data: ids });
-    } catch (error: any) {
-      console.error('🔥 Lỗi Controller getMyFavorites:', error);
+    } catch {
+      console.error({ event: 'favorite_list', status: 500, category: 'INTERNAL_SERVER_ERROR' });
       res.status(500).json({ success: false, message: 'Lỗi server' });
     }
   }

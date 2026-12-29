@@ -47,9 +47,23 @@ app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
   next(err);
 });
 app.use(express.urlencoded({ extended: true }));
+// Only failures from the parsing stage may select a parser-specific response.
+app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
+  sendFailure(parserError(err), res, next);
+});
 
 // Swagger UI Docs Endpoint
 app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec));
+app.use('/api-docs', (err: unknown, _req: Request, res: Response, next: NextFunction) => {
+  if (err instanceof Error && 'status' in err && (err.status === 412 || err.status === 416)) {
+    const message = err.status === 412
+      ? 'Điều kiện yêu cầu không được đáp ứng.'
+      : 'Phạm vi yêu cầu không hợp lệ.';
+    sendFailure({ status: err.status, message }, res, next);
+    return;
+  }
+  next(err);
+});
 
 // Health check endpoint
 app.get('/health', (req: Request, res: Response) => {
@@ -78,27 +92,23 @@ app.use('/api/library', libraryRoutes);
 app.use('/api/quizzes', quizRoutes);
 app.use('/api/favorites', favoriteRoutes);
 
+// The default 404 page includes the request path, which can contain private data.
+app.use('/api', (_req, res) => {
+  res.set('Content-Security-Policy', "default-src 'none'");
+  res.set('X-Content-Type-Options', 'nosniff');
+  res.status(404).type('html').send('<!DOCTYPE html><html><body>Not Found</body></html>');
+});
+
 // Global error handling middleware
 const internalError = {
   status: 500, code: 'INTERNAL_SERVER_ERROR', message: 'Đã xảy ra lỗi hệ thống.',
 };
 
-function publicError(err: unknown, req: Request) {
+function parserError(err: unknown) {
   if (!(err instanceof Error) || !('status' in err)) return internalError;
 
-  // Express router rejects malformed percent-encoded path parameters.
-  if (err instanceof URIError && err.status === 400) return validationError;
-
-  // body-parser and static file errors carry matching HTTP metadata.
   if (!('statusCode' in err) || err.statusCode !== err.status ||
       !('expose' in err) || err.expose !== true) return internalError;
-
-  if (err.status === 412 || err.status === 416) {
-    if (!/^\/api-docs\//i.test(req.path)) return internalError;
-    return err.status === 412
-      ? { status: 412, code: undefined, message: 'Điều kiện yêu cầu không được đáp ứng.' }
-      : { status: 416, code: undefined, message: 'Phạm vi yêu cầu không hợp lệ.' };
-  }
 
   const type = 'type' in err ? err.type : undefined;
   if (err.status === 400 && (
@@ -116,8 +126,11 @@ function publicError(err: unknown, req: Request) {
   return internalError;
 }
 
-app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
-  const { status, code, message } = publicError(err, req);
+function sendFailure(
+  { status, code, message }: { status: number; code?: string; message: string },
+  res: Response,
+  next: NextFunction,
+) {
   const category = code ?? 'STATIC_REQUEST_ERROR';
   console.error({ event: 'request_error', status, category });
 
@@ -127,6 +140,19 @@ app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
     return;
   }
   res.status(status).json({ success: false, code, message });
+}
+
+app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+  // Verify a decoding failure independently of metadata on a thrown business error.
+  if (err instanceof URIError) {
+    try {
+      decodeURIComponent(req.path);
+    } catch {
+      sendFailure(validationError, res, next);
+      return;
+    }
+  }
+  sendFailure(internalError, res, next);
 });
 
 export default app;

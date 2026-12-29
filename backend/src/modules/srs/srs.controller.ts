@@ -1,7 +1,7 @@
 import { AuthError, mapAuthError } from '../auth/auth.error';
 import { deckUserId, resourceParam, resourceId } from '../deck/deck.validation';
 import { Request, Response } from 'express';
-import { SrsService } from './srs.service';
+import { SessionRejection, SrsService } from './srs.service';
 import { EndSessionInput, SubmitReviewInput } from './srs.validation';
 
 import { DeckAccessError } from '../deck/deck.service';
@@ -82,13 +82,13 @@ export class SrsController {
         success: true,
         ...result,
       });
-    } catch (error: any) {
-      if (error instanceof Error && error.message === 'SESSION_NOT_FOUND: Không tìm thấy phiên học này.') {
+    } catch (error) {
+      if (error instanceof SessionRejection && error.kind === 'SESSION_NOT_FOUND') {
         res.status(404).json({ success: false, message: 'Không tìm thấy phiên học này.' });
         return;
       }
-      if (error.message?.startsWith('SESSION_ENDED')) {
-        res.status(400).json({ success: false, message: error.message.split(': ')[1] });
+      if (error instanceof SessionRejection && error.kind === 'SESSION_ENDED') {
+        res.status(400).json({ success: false, message: 'Phiên học này đã được kết thúc trước đó.' });
         return;
       }
       throw error;

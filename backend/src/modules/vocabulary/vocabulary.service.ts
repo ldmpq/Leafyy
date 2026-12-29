@@ -14,6 +14,12 @@ const normalizeSearchString = (str: string) => {
     .trim();
 };
 
+export class VocabularyRejection extends Error {
+  constructor(readonly kind: 'VOCAB_NOT_FOUND' | 'VOCAB_EXISTS') {
+    super(kind);
+  }
+}
+
 export class VocabularyService {
   static async getVocabularies(params: GetVocabulariesQuery) {
     const page = Number(params.page) || 1;
@@ -121,7 +127,7 @@ export class VocabularyService {
       },
     });
 
-    if (!vocab) throw new Error('VOCAB_NOT_FOUND: Không tìm thấy từ vựng này trong hệ thống.');
+    if (!vocab) throw new VocabularyRejection('VOCAB_NOT_FOUND');
 
     const synonyms: any[] = [];
     const antonyms: any[] = [];
@@ -184,7 +190,7 @@ export class VocabularyService {
       where: eq(vocabularies.simplified, vocabData.simplified),
     });
 
-    if (existing) throw new Error('VOCAB_EXISTS: Từ vựng này đã tồn tại.');
+    if (existing) throw new VocabularyRejection('VOCAB_EXISTS');
 
     const newVocabId = await db.transaction(async (tx) => {
       let audioMediaId = null;
